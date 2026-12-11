@@ -8,44 +8,107 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.Executors
+import org.json.JSONObject
 
 @CapacitorPlugin(name = "LocalLlm")
 class LocalLlmPlugin : Plugin() {
     private val executor = Executors.newSingleThreadExecutor()
     private val bundledModel = "models/Qwen2_0.5B_Instruct.litertlm"
     private val localModelName = "recipe-model.litertlm"
-    private val modelUrl = "https://huggingface.co/litert-community/Qwen2-0.5B-Instruct/resolve/main/Qwen2_0.5B_Instruct.litertlm"
+    // Pinned Hugging Face revision and Git LFS SHA-256 for this exact model.
+    private val modelUrl = "https://huggingface.co/litert-community/Qwen2-0.5B-Instruct/resolve/0e209e163e1bc302c19d0fb67101e6ca2cdd1fcb/Qwen2_0.5B_Instruct.litertlm"
+    private val modelSize = 647377840L
+    private val modelSha256 = "0f01cc004b8eb62b92ba6be85ed05a248ba0d2f78af94c4949b313eccfb4c157"
 
     private fun localModel(): File = File(context.filesDir, localModelName)
 
+    private fun progress(stage: String, percent: Int? = null) {
+        notifyListeners("modelProgress", JSObject().put("stage", stage).put("progress", percent ?: JSONObject.NULL))
+    }
+
+    private fun digestHex(digest: ByteArray): String = digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun validModel(file: File): Boolean {
+        if (!file.isFile || file.length() != modelSize) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digestHex(digest.digest()) == modelSha256
+    }
+
+    private fun copyModel(input: InputStream, temp: File) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var total = 0L
+        var lastPercent = -1
+        progress("download", 0)
+        temp.outputStream().use { output ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > modelSize) throw IllegalStateException("Modelldatei ist größer als erwartet")
+                output.write(buffer, 0, count)
+                digest.update(buffer, 0, count)
+                val percent = (total * 100 / modelSize).toInt()
+                if (percent != lastPercent) {
+                    progress("download", percent)
+                    lastPercent = percent
+                }
+            }
+            output.fd.sync()
+        }
+        if (total != modelSize || digestHex(digest.digest()) != modelSha256) {
+            throw IllegalStateException("Modelldatei unvollständig oder Prüfsumme ungültig")
+        }
+    }
+
     private fun ensureModel(): File {
         val target = localModel()
-        if (!target.exists() || target.length() == 0L) {
-            try {
-                context.assets.open(bundledModel).use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
-            } catch (_: Exception) {
+        progress("verify")
+        if (validModel(target)) return target
+        val temp = File(context.filesDir, "$localModelName.part")
+        // A previous interrupted download must never be treated as a finished model.
+        if (temp.exists() && !temp.delete()) throw IllegalStateException("Temporäre Modelldatei kann nicht entfernt werden")
+        try {
+            val asset = try { context.assets.open(bundledModel) } catch (_: FileNotFoundException) { null }
+            if (asset != null) {
+                asset.use { copyModel(it, temp) }
+            } else {
                 val connection = (URL(modelUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 30_000
                     readTimeout = 120_000
                     instanceFollowRedirects = true
                     requestMethod = "GET"
                 }
-                connection.connect()
-                if (connection.responseCode !in 200..299) {
-                    throw IllegalStateException("Modell-Download HTTP ${connection.responseCode}")
+                try {
+                    connection.connect()
+                    if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                        throw IllegalStateException("Modell-Download HTTP ${connection.responseCode}")
+                    }
+                    connection.inputStream.use { copyModel(it, temp) }
+                } finally {
+                    connection.disconnect()
                 }
-                connection.inputStream.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
-                connection.disconnect()
             }
+            // Same-directory rename commits only a fully verified file, atomically replacing an old partial.
+            if (!temp.renameTo(target)) throw IllegalStateException("Modelldatei konnte nicht gespeichert werden")
+            return target
+        } finally {
+            if (temp.exists()) temp.delete()
         }
-        return target
     }
 
     @PluginMethod
@@ -53,12 +116,9 @@ class LocalLlmPlugin : Plugin() {
         executor.execute {
             try {
                 val file = ensureModel()
-                val result = JSObject()
-                    .put("ready", file.exists() && file.length() > 0)
-                    .put("size", file.length())
-                    .put("name", localModelName)
-                call.resolve(result)
+                call.resolve(JSObject().put("ready", true).put("size", file.length()).put("name", localModelName))
             } catch (e: Exception) {
+                progress("error")
                 call.reject("Lokales Modell konnte nicht vorbereitet werden: ${e.message}", e)
             }
         }
@@ -75,12 +135,20 @@ class LocalLlmPlugin : Plugin() {
             var engine: Engine? = null
             try {
                 val model = ensureModel()
+                progress("initialization")
                 engine = Engine(EngineConfig(modelPath = model.absolutePath))
                 engine.initialize()
                 val conversation = engine.createConversation()
-                val response = conversation.sendMessage(prompt)
-                call.resolve(JSObject().put("text", response.toString()).put("model", localModelName))
+                try {
+                    progress("inference")
+                    val response = conversation.sendMessage(prompt)
+                    progress("complete")
+                    call.resolve(JSObject().put("text", response.toString()).put("model", localModelName))
+                } finally {
+                    try { conversation.close() } catch (_: Exception) { }
+                }
             } catch (e: Exception) {
+                progress("error")
                 call.reject("Lokale Rezeptanalyse fehlgeschlagen: ${e.message}", e)
             } finally {
                 try { engine?.close() } catch (_: Exception) { }
