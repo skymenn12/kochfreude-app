@@ -8,6 +8,8 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.Executors
 
 @CapacitorPlugin(name = "LocalLlm")
@@ -15,14 +17,32 @@ class LocalLlmPlugin : Plugin() {
     private val executor = Executors.newSingleThreadExecutor()
     private val bundledModel = "models/Qwen2_0.5B_Instruct.litertlm"
     private val localModelName = "recipe-model.litertlm"
+    private val modelUrl = "https://huggingface.co/litert-community/Qwen2-0.5B-Instruct/resolve/main/Qwen2_0.5B_Instruct.litertlm"
 
     private fun localModel(): File = File(context.filesDir, localModelName)
 
     private fun ensureModel(): File {
         val target = localModel()
         if (!target.exists() || target.length() == 0L) {
-            context.assets.open(bundledModel).use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
+            try {
+                context.assets.open(bundledModel).use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            } catch (_: Exception) {
+                val connection = (URL(modelUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 30_000
+                    readTimeout = 120_000
+                    instanceFollowRedirects = true
+                    requestMethod = "GET"
+                }
+                connection.connect()
+                if (connection.responseCode !in 200..299) {
+                    throw IllegalStateException("Modell-Download HTTP ${connection.responseCode}")
+                }
+                connection.inputStream.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+                connection.disconnect()
             }
         }
         return target
