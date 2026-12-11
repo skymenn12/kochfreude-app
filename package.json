@@ -1,0 +1,30 @@
+{
+  "name": "kochfreude-app",
+  "version": "0.1.0",
+  "description": "Seniorenfreundliche Rezept-App für Tablet und Desktop",
+  "main": "main.js",
+  "author": "Kochfreude",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --check main.js && node --check preload.js",
+    "dist:linux": "electron-builder --linux AppImage dir",
+    "dist:win": "electron-builder --win nsis portable"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^36.7.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "de.kochfreude.app",
+    "productName": "Kochfreude",
+    "directories": { "output": "release", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "src/**/*", "package.json"],
+    "publish": [{ "provider": "github", "owner": "skymenn12", "repo": "kochfreude-app", "releaseType": "release" }],
+    "linux": { "target": ["AppImage", "dir"], "category": "Utility" },
+    "win": { "target": ["nsis", "portable"] }
+  }
+}
