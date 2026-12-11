@@ -9,22 +9,53 @@
     "start": "electron .",
     "test": "node --check main.js && node --check preload.js",
     "dist:linux": "electron-builder --linux AppImage dir",
-    "dist:win": "electron-builder --win nsis portable"
+    "dist:win": "electron-builder --win nsis portable",
+    "android:sync": "npx cap sync android",
+    "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug --no-daemon"
   },
   "dependencies": {
+    "@capacitor/android": "^6.2.1",
+    "@capacitor/core": "^6.2.1",
     "electron-updater": "^6.3.9"
   },
   "devDependencies": {
+    "@capacitor/cli": "^6.2.1",
     "electron": "^36.7.0",
     "electron-builder": "^26.0.12"
   },
   "build": {
     "appId": "de.kochfreude.app",
     "productName": "Kochfreude",
-    "directories": { "output": "release", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "src/**/*", "package.json"],
-    "publish": [{ "provider": "github", "owner": "skymenn12", "repo": "kochfreude-app", "releaseType": "release" }],
-    "linux": { "target": ["AppImage", "dir"], "category": "Utility" },
-    "win": { "target": ["nsis", "portable"] }
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "package.json"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "skymenn12",
+        "repo": "kochfreude-app",
+        "releaseType": "release"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "dir"
+      ],
+      "category": "Utility"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    }
   }
 }
