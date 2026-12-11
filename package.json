@@ -1,9 +1,9 @@
 {
   "name": "kochfreude-app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Seniorenfreundliche Rezept-App für Tablet und Desktop",
   "main": "main.js",
-  "author": "Kochfreude",
+  "author": "Löffelweisheit",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
@@ -25,7 +25,7 @@
   },
   "build": {
     "appId": "de.kochfreude.app",
-    "productName": "Kochfreude",
+    "productName": "Löffelweisheit",
     "directories": {
       "output": "release",
       "buildResources": "build"
