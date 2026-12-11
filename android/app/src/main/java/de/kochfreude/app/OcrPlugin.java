@@ -14,6 +14,10 @@ import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+import com.google.mlkit.vision.text.Text;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -40,9 +44,25 @@ public class OcrPlugin extends Plugin {
                 }
                 InputImage image = InputImage.fromBitmap(bitmap, 0);
                 TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-                String text = Tasks.await(recognizer.process(image)).getText();
+                Text resultText = Tasks.await(recognizer.process(image));
                 JSObject result = new JSObject();
-                result.put("text", text == null ? "" : text);
+                result.put("text", resultText.getText() == null ? "" : resultText.getText());
+                result.put("width", bitmap.getWidth());
+                result.put("height", bitmap.getHeight());
+                JSONArray lines = new JSONArray();
+                for (Text.TextBlock block : resultText.getTextBlocks()) {
+                    for (Text.Line line : block.getLines()) {
+                        if (line.getBoundingBox() == null) continue;
+                        JSONObject item = new JSONObject();
+                        item.put("text", line.getText());
+                        item.put("left", line.getBoundingBox().left);
+                        item.put("top", line.getBoundingBox().top);
+                        item.put("width", line.getBoundingBox().width());
+                        item.put("height", line.getBoundingBox().height());
+                        lines.put(item);
+                    }
+                }
+                result.put("lines", lines);
                 call.resolve(result);
             } catch (Exception e) {
                 call.reject("Texterkennung fehlgeschlagen: " + e.getMessage());
