@@ -51,6 +51,21 @@
   await openOcrReview(file, 'photo');
   assert(status().includes('unvollständig') && !status().includes('Vorschlag erstellt'), 'incomplete output must be reported as failure');
   assert($('#photoImportRaw').value===raw, 'incomplete output must preserve raw text');
+  const mixedRaw = 'Gratin\nZutaten Zubereitung\n1 kg Kartoffeln\n250 ml Milch\nKartoffeln schälen und backen.';
+  window.Capacitor.Plugins.Ocr={recognize:async()=>({text:mixedRaw})};
+  window.Capacitor.Plugins.LocalLlm={analyzeRecipe:async()=>({text:JSON.stringify({title:'Gratin',ingredients:['1 kg Kartoffeln','250 ml Milch'],steps:['1 kg Kartoffeln','250 ml Milch']})})};
+  await openOcrReview(file,'photo');
+  assert($('#formIngredients').value==='1 kg Kartoffeln\n250 ml Milch', 'valid AI ingredients must survive rejected steps');
+  assert(!$('#formSteps').value.includes('1 kg Kartoffeln'), 'ingredient copies must not appear as preparation');
+  assert(status().includes('Zubereitung') && status().includes('prüfen'), 'rejected preparation must be reported');
+  assert($('#photoImportRaw').value===mixedRaw, 'rejected answer must preserve raw OCR');
+  window.Capacitor.Plugins.LocalLlm={analyzeRecipe:async()=>({text:JSON.stringify({title:'Gratin',ingredients:['1 kg Kartoffeln'],steps:['Kartoffeln backen.','Kartoffeln backen.']})})};
+  await openOcrReview(file,'photo');
+  assert(!$('#formSteps').value && status().includes('doppelte Schritte'), 'repeated AI steps must be rejected');
+  window.Capacitor.Plugins.LocalLlm=undefined;
+  await openOcrReview(file,'photo');
+  assert(!$('#formSteps').value && $('#photoImportRaw').value===mixedRaw, 'ambiguous two-column OCR without AI must not copy ingredients into steps');
+  window.Capacitor.Plugins.Ocr={recognize:async()=>({text:raw})};
   let resolveSlow;
   window.Capacitor.Plugins.LocalLlm={analyzeRecipe:()=>new Promise(resolve=>{resolveSlow=resolve})};
   const slow=openOcrReview(file,'photo'); await wait(()=>!!resolveSlow);
@@ -59,5 +74,27 @@
   $('#formName').value='Manuell';
   resolveSlow({text:JSON.stringify({title:'Später',ingredients:['1 Ei'],steps:['Kochen']})}); await slow;
   assert($('#formName').value==='Manuell' && status().includes('beendet'), 'late result must not overwrite manual work');
+  // Native ML Kit returns individual lines with bounding boxes, not columns.
+  const box=(text,left,top,width=180)=>({text,left,top,width,height:20});
+  for(const reversed of [false,true]){
+    const ix=reversed?400:20, sx=reversed?20:400;
+    const lines=[box('Gratin',20,10),box('Zutaten',ix,60),box('Zubereitung',sx,60),box('1 kg Kartoffeln',ix,90),box('Kartoffeln schälen',sx,90),box('Salz',ix,120),box('und backen.',sx,120)];
+    const text=lines.map(x=>x.text).join('\n');
+    window.Capacitor.Plugins={Ocr:{recognize:async()=>({text,lines,width:700,height:500})}};
+    await openOcrReview(file,'photo');
+    assert($('#formIngredients').value==='1 kg Kartoffeln\nSalz','geometry must recover ingredient column in either direction');
+    assert($('#formSteps').value.includes('Kartoffeln schälen')&&$('#formSteps').value.includes('und backen.')&&!$('#formSteps').value.includes('Salz'),'geometry must recover preparation column');
+    assert($('#photoImportRaw').value===text&&pendingExtraImages.length===1,'geometry must preserve raw text and photo');
+  }
+  const stacked=[box('Suppe',20,10),box('Zutaten',20,50),box('2 Kartoffeln',20,80),box('Salz',20,110),box('Zubereitung',20,160),box('Kartoffeln kochen.',20,190)];
+  let stackedRaw=stacked.map(x=>x.text).join('\n');
+  window.Capacitor.Plugins={Ocr:{recognize:async()=>({text:stackedRaw,lines:stacked,width:700,height:500})},LocalLlm:{analyzeRecipe:async()=>({text:JSON.stringify({title:'Drachensuppe',ingredients:['2 Kartoffeln','1 Drache'],steps:['Zaubern.']})})}};
+  await openOcrReview(file,'photo');
+  assert($('#formName').value==='Suppe'&&$('#formIngredients').value==='2 Kartoffeln\nSalz'&&$('#formSteps').value==='Kartoffeln kochen.','hallucinated AI output must not overwrite geometry fallback');
+  assert($('#photoImportRaw').value===stackedRaw&&pendingExtraImages.length===1,'hallucination must preserve raw and photo');
+  const ambiguous=[box('Suppe',20,10),box('Zutaten',20,50,180),box('Zubereitung',100,55,180),box('2 Kartoffeln',20,90),box('Kartoffeln kochen.',100,120)];
+  window.Capacitor.Plugins={Ocr:{recognize:async()=>({text:ambiguous.map(x=>x.text).join('\n'),lines:ambiguous,width:700,height:500})}};
+  await openOcrReview(file,'photo');
+  assert(!$('#formIngredients').value&&!$('#formSteps').value,'overlapping ambiguous headings must remain unassigned');
   return 'photo import browser regressions passed';
 })()

@@ -109,6 +109,37 @@ function openEditor(mode){photoImportRun++;$('#photoImportSkip').hidden=true;$('
 function closeImportMenu(){$('#quickAddMenu').classList.remove('open')}
 let ocrState={image:'',raw:'',kind:'photo',sourceUrl:'',lines:[],roles:[],regions:{title:null,ingredient:null,step:null},stage:'title',selected:[]};
 function classifyRecipeText(raw){let lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);let lower=lines.map(x=>x.toLowerCase());let headingRx=/^(zutaten|ingredienzen|du brauchst|zubereitung|anleitung|so geht|zubereitungsschritte)\s*:??$/i;let ingIndex=lower.findIndex(x=>/^(zutaten|ingredienzen|du brauchst)\s*:??$/.test(x)||x.includes('zutaten'));let stepIndex=lower.findIndex(x=>/^(zubereitung|anleitung|so geht|zubereitungsschritte)\s*:??$/.test(x)||x.includes('zubereitung'));let title=lines[0]||'';if(ingIndex>0)title=lines.slice(0,ingIndex).find(x=>x.length>2)||title;let ingredientLines=[];let stepLines=[];let stepSourceLines=[];let unknown=[];if(ingIndex>=0){let end=stepIndex>ingIndex?stepIndex:lines.length;ingredientLines=lines.slice(ingIndex+1,end)}if(stepIndex>=0)stepLines=lines.slice(stepIndex+1);if(ingIndex<0&&stepIndex<0){let ingredientRx=/^(?:[-•*]\s*)?(?:\d+(?:[,.]\d+)?|eine?r?|ein|½|¼)\s*(?:g|kg|ml|l|el|tl|prise|bund|dose|packung|stück|stk\.?|päckchen)?\b/i;ingredientLines=lines.filter(x=>ingredientRx.test(x));stepLines=lines.filter(x=>x!==title&&!ingredientLines.includes(x)&&/\b(geben|mischen|rühren|kochen|backen|braten|schneiden|würzen|stellen|lassen|dazugeben|hinzufügen|verrühren|abkühlen)\b/i.test(x));}stepSourceLines=[...stepLines];stepLines=rebuildPreparationSteps(stepLines.map((text,index)=>({text,index,top:index,height:1})));unknown=lines.filter(x=>x!==title&&!ingredientLines.includes(x)&&!stepSourceLines.includes(x)&&!stepLines.includes(x)&&!headingRx.test(x)&&!/^\d+\s*(minuten?|min\.?|stunden?|std\.?)$/i.test(x));return{title,ingredients:ingredientLines.join('\n'),steps:stepLines.join('\n'),raw:unknown.join('\n'),uncertain:!title||ingredientLines.length===0||stepLines.length===0};}
+// Use section headings and their boxes only when they define an unambiguous layout.
+function classifyRecipeLayout(raw, input){
+ const fallback=classifyRecipeText(raw);
+ if(raw.split(/\r?\n/).some(x=>/zutaten/i.test(x)&&/zubereitung/i.test(x)))fallback.steps='';
+ const lines=(input||[]).filter(x=>x&&typeof x.text==='string'&&Number.isFinite(x.left)&&Number.isFinite(x.top)&&x.width>0&&x.height>0);
+ const ing=lines.filter(x=>/^(zutaten|ingredienzen|du brauchst)\s*:?$/i.test(x.text.trim()));
+ const step=lines.filter(x=>/^(zubereitung|anleitung|so geht|zubereitungsschritte)\s*:?$/i.test(x.text.trim()));
+ if(ing.length!==1||step.length!==1)return fallback;
+ const a=ing[0], b=step[0], side=Math.abs(a.top-b.top)<Math.max(a.height,b.height)*1.5 && (a.left+a.width<b.left || b.left+b.width<a.left);
+ const stacked=!side&&Math.abs(a.top-b.top)>Math.max(a.height,b.height)*1.5;
+ if(!side&&!stacked)return {...fallback,ingredients:'',steps:''};
+ const sorted=lines.slice().sort((x,y)=>x.top-y.top||x.left-y.left);
+ const groups={ingredient:[],step:[]};
+ for(const line of sorted){
+  if(line===a||line===b)continue;
+  let role='';
+  if(side){
+   if(line.top<Math.min(a.top,b.top)+Math.min(a.height,b.height)*.5)continue;
+   const middle=(Math.min(a.left+a.width,b.left+b.width)+Math.max(a.left,b.left))/2;
+   if(line.left<middle&&line.left+line.width>middle)continue;
+   const left=line.left+line.width/2<middle;
+   role=left===(a.left<b.left)?'ingredient':'step';
+  }else{
+   const first=a.top<b.top?a:b, second=first===a?b:a;
+   if(line.top<first.top+first.height*.5)continue;
+   role=(line.top<second.top?first:second)===a?'ingredient':'step';
+  }
+  groups[role].push(line);
+ }
+ return {...fallback,ingredients:groups.ingredient.map(x=>x.text.trim()).join('\n'),steps:rebuildPreparationSteps(groups.step).join('\n')};
+}
 function parseIsoMinutes(value){let m=String(value||'').match(/PT(?:(\d+)H)?(?:(\d+)M)?/i);return m?(Number(m[1]||0)*60+Number(m[2]||0))||'':'';}
 function roleForLine(text,index,lines){let clean=String(text||'').replace(/^\s*\d+\s*[.)-]\s*/,'');if(index===0)return'title';if(/^(zutaten|ingredienzen|du brauchst|zubereitung|anleitung|so geht)\s*:??$/i.test(clean))return'unknown';if(/^(?:[-•*]\s*)?(?:\d+(?:[,.]\d+)?|eine?r?|ein|½|¼)\s*(?:g|kg|ml|l|el|tl|prise|bund|dose|packung|stück|stk\.?|päckchen)?\b/i.test(clean))return'ingredient';if(/\b(geben|mischen|rühren|kochen|backen|braten|schneiden|würzen|stellen|lassen|dazugeben|hinzufügen|verrühren|abkühlen)\b/i.test(clean))return'step';return'unknown';}
 function computeOcrRegion(role){let items=ocrState.lines.filter((x,i)=>ocrState.roles[i]===role&&x.width&&x.height);if(!items.length)return null;let w=items[0].imageWidth||1,h=items[0].imageHeight||1;let left=Math.min(...items.map(x=>x.left)),top=Math.min(...items.map(x=>x.top)),right=Math.max(...items.map(x=>x.left+x.width)),bottom=Math.max(...items.map(x=>x.top+x.height));return{left,top,width:right-left,height:bottom-top,imageWidth:w,imageHeight:h};}
@@ -157,7 +188,7 @@ openOcrReview=async function(file,kind){
   const raw=String(result?.text||lines.map(x=>typeof x==='string'?x:x.text||'').join('\n'));
   ocrState.raw=raw;$('#photoImportRaw').value=raw;$('#photoImportRawField').hidden=!raw;
   if(!raw.trim())throw Error('Kein Text erkannt');
-  const parsed=classifyRecipeText(raw);
+  const parsed=classifyRecipeLayout(raw,lines);
   put('#formName',parsed.title);put('#formIngredients',parsed.ingredients);put('#formSteps',parsed.steps);prepareTextAreas();
   const model=window.Capacitor?.Plugins?.LocalLlm;
   if(!model?.analyzeRecipe){progress('Lokale KI nicht verfügbar. OCR-Text und Foto sind erhalten; bitte die Felder manuell prüfen und ergänzen.');return;}
@@ -169,8 +200,23 @@ openOcrReview=async function(file,kind){
   const data=JSON.parse(String(answer?.text||'').replace(/^```json\s*/i,'').replace(/```$/,'').trim());
   if(!data||typeof data.title!=='string'||!data.title.trim()||!Array.isArray(data.ingredients)||!data.ingredients.some(x=>typeof x==='string'&&x.trim())||!Array.isArray(data.steps)||!data.steps.some(x=>typeof x==='string'&&x.trim()))throw Error('Die KI-Antwort ist unvollständig');
   // Replace only untouched OCR suggestions; never overwrite edits made while waiting.
-  for(const [selector,oldValue,newValue] of [['#formName',parsed.title,data.title],['#formIngredients',parsed.ingredients,normalizeIngredientLines(data.ingredients.filter(x=>typeof x==='string').join('\n')).join('\n')],['#formSteps',parsed.steps,normalizeStepLines(data.steps.filter(x=>typeof x==='string').join('\n')).join('\n')]])if($(selector).value===oldValue)$(selector).value=newValue;
-  prepareTextAreas();progress('KI-Vorschlag erstellt. Bitte alle Angaben mit dem Foto und Rohtext vergleichen und ergänzen.');
+  // Treat ingredient copies or repeated steps as an invalid preparation, but
+  // keep independently useful ingredient results and any user edits.
+  const ingredientValue=normalizeIngredientLines(data.ingredients.filter(x=>typeof x==='string').join('\n')).join('\n');
+  const stepValues=normalizeStepLines(data.steps.filter(x=>typeof x==='string').join('\n'));
+  const key=x=>x.toLocaleLowerCase('de').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const ingredientKeys=new Set(normalizeIngredientLines(ingredientValue).map(key).filter(Boolean));
+  const stepKeys=stepValues.map(key).filter(Boolean);
+  // Reject unsupported words and numbers; this is a conservative check, not proof
+  // that a model has preserved meaning or assigned text to the right section.
+  const tokens=x=>String(x).toLocaleLowerCase('de').match(/[\p{L}\p{N}]+/gu)||[];
+  const sourceTokens=new Set(tokens(raw));
+  const supported=x=>tokens(x).every(t=>sourceTokens.has(t));
+  const unsupported=($('#formName').value===parsed.title&&!supported(data.title))||!supported(ingredientValue)||!supported(stepValues.join(' '));
+  if(unsupported)throw Error('KI-Antwort enthält nicht im OCR-Text belegte Angaben');
+  const invalidSteps=!stepKeys.length||stepKeys.some(x=>ingredientKeys.has(x))||new Set(stepKeys).size!==stepKeys.length;
+  for(const [selector,oldValue,newValue] of [['#formName',parsed.title,data.title],['#formIngredients',parsed.ingredients,ingredientValue],['#formSteps',parsed.steps,invalidSteps?parsed.steps:stepValues.join('\n')]])if($(selector).value===oldValue)$(selector).value=newValue;
+  prepareTextAreas();progress(invalidSteps?'KI-Zubereitung enthält Zutaten oder doppelte Schritte und wurde nicht übernommen. Bitte Zubereitung anhand von Foto und Rohtext prüfen und ergänzen.':'KI-Vorschlag erstellt. Bitte alle Angaben mit dem Foto und Rohtext vergleichen und ergänzen.');
  }catch(e){progress('Import nicht vollständig: '+(e?.message||String(e))+'. Bitte Foto und vorhandenen Rohtext prüfen und die fehlenden Angaben manuell ergänzen.');}
  finally{if(listener?.remove)try{await listener.remove();}catch(e){console.warn(e)}if(run===photoImportRun){save.disabled=false;$('#photoImportSkip').hidden=true;}}
 };
@@ -180,7 +226,7 @@ $('#closeOcrReview').onclick=()=>$('#ocrReviewModal').classList.remove('open');$
 async function fileData(file){return new Promise((resolve,reject)=>{if(!file)return resolve('');let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});}
 $('#saveEditor').onclick=async()=>{let name=$('#formName').value.trim();let description=$('#formDescription').value.trim();let importRaw=$('#photoImportRaw').value;let tag=$('#formTag').value.trim()||'Ohne Tag';let source=$('#formSource').value.trim();let duration=Math.max(1,Number($('#formDuration').value)||0);let servings=Math.max(1,Number($('#formServings').value)||4);let icon=$('#formTitleEmoji').value.trim()||'🍲';let ingredients=$('#formIngredients').value.split('\n').map(line=>{let text=line.trim();let unit='[0-9]+(?:[,.][0-9]+)?(?:\\s*(?:g|kg|ml|l|EL|TL|Stück|Prise|Bund|Dose|Packung))?';let first=text.match(new RegExp('^('+unit+')\\s+(.+)$','i'));let last=text.match(new RegExp('^(.+?)\\s+('+unit+')$','i'));return first?[first[2].trim(),first[1].replace(',','.')]:last?[last[1].trim(),last[2].replace(',','.')]:(text?[text,'']:null)}).filter(Boolean);let steps=$('#formSteps').value.split('\n').map(x=>x.trim()).filter(Boolean);if(!name||!ingredients.length||!steps.length){toast('Bitte Name, Zutaten und Zubereitung ausfüllen.');return}let titleFile=$('#formTitleImage').files[0];let newTitle=titleFile?await fileData(titleFile):pendingTitleImage;let added=[];for(let f of [...$('#formExtraImages').files])added.push(await fileData(f));let newExtras=[...pendingExtraImages,...added];let now=new Date().toISOString();if($('#editorTitle').textContent==='Rezept hinzufügen'){recipes.unshift({name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,checkedIngredients:[],activeStep:0,createdAt:now,updatedAt:now});selectedRecipeIndex=0;extraImages=newExtras;renderRecipes($('#search').value)}else{let r=recipes[selectedRecipeIndex];Object.assign(r,{name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,updatedAt:now});$('#detailName').textContent=name;$('#detailDescription').textContent=description;$('#detailMeta').textContent='Erstellt: '+formatDate(r.createdAt)+' · Zuletzt bearbeitet: '+formatDate(r.updatedAt);originalServings=servings;baseIngredients=ingredients;recipeSteps=steps;extraImages=newExtras;$('#servings').value=servings;renderIngredients();renderSteps();renderRecipes($('#search').value)}saveLocal();$('#editorModal').classList.remove('open');toast('Rezept gespeichert.');};
 $('#deleteFromEditor').onclick=()=>{if(!confirm('Rezept wirklich löschen?'))return;if(!confirm('Wirklich endgültig löschen? Dieser Schritt kann nicht rückgängig gemacht werden.'))return;recipes.splice(selectedRecipeIndex,1);saveLocal();$('#editorModal').classList.remove('open');showView('recipes');renderRecipes($('#search').value);toast('Rezept gelöscht.');};
-const APP_VERSION='0.21.0'; const UPDATE_REPO='skymenn12/kochfreude-app';
+const APP_VERSION='0.22.0'; const UPDATE_REPO='skymenn12/kochfreude-app';
 async function checkGitHubUpdate(){let status=$('#updateStatus');status.textContent='Suche nach einer neuen Version …';try{let r=await fetch('https://api.github.com/repos/'+UPDATE_REPO+'/releases/latest',{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)throw new Error('GitHub '+r.status);let release=await r.json();let apk=(release.assets||[]).find(a=>a.name.toLowerCase().endsWith('.apk'));if(!apk){status.textContent='Keine APK im neuesten Release gefunden.';return}if(release.tag_name.replace(/^v/,'')===APP_VERSION){status.textContent='Die App ist aktuell ('+APP_VERSION+').';return}status.innerHTML='Neue Version verfügbar: <b>'+release.tag_name+'</b> <a class="btn secondary" target="_blank" rel="noopener" href="'+apk.browser_download_url+'">APK herunterladen</a>';toast('Neue Löffelweisheit-Version gefunden.');}catch(e){status.textContent='Updateprüfung nicht möglich. Bitte Internetverbindung prüfen.';}}
 $('#closeSettings').onclick=()=>$('#settingsModal').classList.remove('open');$('#doneSettings').onclick=()=>$('#settingsModal').classList.remove('open');$('#checkUpdates').onclick=checkGitHubUpdate;
 if(window.kochfreude){window.kochfreude.getVersion().then(v=>$('#appVersion').textContent=v);window.kochfreude.onUpdateStatus(d=>{if(d.status==='available')toast('Neue Version wird geladen.');if(d.status==='downloaded')toast('Update bereit. Neustart zum Installieren.');});}else{$('#appVersion').textContent=APP_VERSION;}
