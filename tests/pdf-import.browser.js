@@ -1,7 +1,7 @@
 (async () => {
  const $=s=>document.querySelector(s), assert=(x,m)=>{if(!x)throw Error(m)};
  const pdf=new File(['%PDF-1.4'], 'rezept.pdf', {type:'application/pdf'});
- assert($('#pdfUseAi').checked,'AI remains enabled by default');
+ assert(!$('#pdfUseAi').checked,'AI is opt-in by default');
  $('#pdfUseAi').checked=false;
  let calls=0;
  window.Capacitor={Plugins:{PdfOcr:{recognize:async ({pdf})=>{calls++;assert(pdf.startsWith('data:application/pdf;base64,'),'PDF data URL');return {pageCount:1,pages:[{page:1,text:'Suppe\nZutaten\n2 Kartoffeln\nZubereitung\nKartoffeln kochen.'}]}}}}};
@@ -47,6 +47,43 @@
  assert($('#formName').value==='Manuell'&&status().includes('beendet')&&!$('#saveEditor').disabled,'cancel rejects late OCR');
  resolveOcr=null;const edited=handleImportFile(pdf,'file');await wait(()=>resolveOcr);$('#formName').value='';$('#formName').dispatchEvent(new Event('input',{bubbles:true}));resolveOcr({pages:[{text:'Suppe\nZutaten\n2 Kartoffeln\nZubereitung\nKartoffeln kochen.'}]});await edited;
  assert($('#formName').value==='','OCR must not overwrite edits even if cleared');
- const input=$('#importFileInput'),dt=new DataTransfer();dt.items.add(pdf);input.files=dt.files;input.dispatchEvent(new Event('change'));assert(input.value==='','file picker cleared for reselect');
+ const input=$('#importFileInput'),dt=new DataTransfer();dt.items.add(pdf);input.files=dt.files;input.dispatchEvent(new Event('change'));assert(input.value==='','file picker cleared for reselect');$('#photoImportSkip').click();
+ const originalPdfReader=readPdfText;$('#pdfUseAi').checked=false;
+ readPdfText=async()=>[{page:1,text:'Kuchen\nZutaten\n2 Eier\nZubereitung\n1. Eier rühren.'}];
+ let nativeCalls=0;window.Capacitor={Plugins:{PdfOcr:{recognize:async()=>{nativeCalls++;return {pages:[]}}}}};
+ await handleImportFile(pdf,'file');assert(!nativeCalls&&$('#formName').value==='Kuchen'&&$('#formSource').value==='rezept.pdf','text layer bypasses native OCR and preserves source');
+ readPdfText=async()=>[{page:1,text:'Kuchen\nZutaten\n2 Eier\nZubereitung\n1. Eier rühren.'},{page:2,text:''}];
+ window.Capacitor.Plugins.PdfOcr.recognize=async()=>{nativeCalls++;return {pages:[{text:'Nicht überschreiben'},{text:'2. Backen.'}]}};
+ await handleImportFile(pdf,'file');assert(nativeCalls===1&&$('#photoImportRaw').value.includes('2. Backen.')&&!$('#photoImportRaw').value.includes('Nicht überschreiben'),'mixed pages keep text layer and OCR missing page');
+ window.Capacitor.Plugins.PdfOcr.recognize=async()=>({pages:[]});await handleImportFile(pdf,'file');assert($('#photoImportStatus').textContent.includes('keinen erkannten Text'),'warn about missing pages: '+$('#photoImportStatus').textContent);
+ // Accelerate only the production 30-second deadline; exercise a real pending OCR.
+ const originalTimeout=window.setTimeout;window.setTimeout=(fn,ms,...args)=>originalTimeout(fn,ms===30000?40:ms,...args);
+ readPdfText=async()=>[{page:1,text:'Teiltext'},{page:2,text:''}];
+ let lateOcr;window.Capacitor.Plugins.PdfOcr.recognize=()=>new Promise(r=>lateOcr=r);
+ const timed=handleImportFile(pdf,'file');await wait(()=>lateOcr);await new Promise(r=>originalTimeout(r,80));
+ assert(!$('#saveEditor').disabled&&status().includes('30 Sekunden'),'deadline enables editor with warning');
+ assert($('#photoImportRaw').value.includes('Teiltext'),'partial page retained during OCR');
+ $('#formName').value='Manuell nach Zeitlimit';lateOcr({pages:[{text:'Spät'}]});await timed;
+ assert($('#formName').value==='Manuell nach Zeitlimit'&&status().includes('30 Sekunden'),'late OCR cannot overwrite timeout or edits');
+ // A stalled file read is covered from the very start of the import.
+ const originalFileData=fileData;let releaseRead;fileData=()=>new Promise(r=>releaseRead=r);
+ const reading=handleImportFile(pdf,'file');await wait(()=>releaseRead);await new Promise(r=>originalTimeout(r,80));
+ assert(!$('#saveEditor').disabled&&status().includes('30 Sekunden'),'file read deadline');
+ $('#formName').value='Lesen manuell';releaseRead('data:application/pdf;base64,WA==');await reading;
+ assert($('#formName').value==='Lesen manuell','late file read ignored');fileData=originalFileData;
+ // A partial text-layer callback survives a stalled later page.
+ let releasePages;readPdfText=async(file,onPage)=>{onPage([{page:1,text:'Erste Seite'}]);return new Promise(r=>releasePages=r)};
+ const pagesPending=handleImportFile(pdf,'file');await wait(()=>releasePages);await new Promise(r=>originalTimeout(r,80));
+ assert($('#photoImportRaw').value==='Erste Seite'&&!$('#saveEditor').disabled,'partial PDF.js page retained');
+ releasePages([{page:1,text:'Später Text'}]);await pagesPending;
+ assert($('#photoImportRaw').value==='Erste Seite','late page ignored');
+ // The same total deadline also covers opt-in AI.
+ $('#pdfUseAi').checked=true;readPdfText=async()=>[{page:1,text:raw}];let releaseAi;
+ window.Capacitor.Plugins.LocalLlm={analyzeRecipe:()=>new Promise(r=>{releaseAi=r})};
+ const aiPending=handleImportFile(pdf,'file');await wait(()=>releaseAi);await new Promise(r=>originalTimeout(r,80));
+ assert(status().includes('30 Sekunden')&&$('#photoImportRaw').value===raw&&!$('#saveEditor').disabled,'AI deadline retains raw');
+ $('#formName').value='KI manuell';releaseAi({text:'{"title":"Suppe","ingredients":["2 Kartoffeln"],"steps":["Kartoffeln kochen."]}'});assert(await Promise.race([aiPending.then(()=>true),new Promise(r=>originalTimeout(()=>r(false),300))]),'late AI promise settles');
+ assert($('#formName').value==='KI manuell'&&status().includes('30 Sekunden'),'late AI ignored');
+ window.setTimeout=originalTimeout;fileData=originalFileData;readPdfText=originalPdfReader;
  return 'PDF import browser regressions passed';
 })()

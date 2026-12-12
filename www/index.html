@@ -52,7 +52,7 @@ main{max-width:1500px;width:100%;margin:auto;padding:34px 23px 70px}.topbar{disp
     <div class="searchbar"><input id="search" type="search" placeholder="Rezept suchen …" aria-label="Rezept suchen"><button class="btn secondary" id="clearSearch">Alle</button><button class="btn secondary" id="settingsBtn">⚙ Einstellungen</button></div>
     <div class="filter-row" id="filterRow"><button class="filter-button active" data-filter="all">Alle</button><button class="filter-button" data-filter="Kuchen">Kuchen</button><button class="filter-button" data-filter="Dessert">Dessert</button><button class="filter-button" data-filter="Mittagessen">Mittagessen</button><button class="filter-button" data-filter="Frühstück">Frühstück</button><button class="filter-button" data-filter="5">5–10 Min.</button><button class="filter-button" data-filter="30">Halbe Stunde</button><button class="filter-button" data-filter="60">Stunde</button><button class="filter-button" data-filter="120">2 Stunden</button></div>
     <div class="panel"><div class="panel-head"><div class="muted"><b><span id="recipeCount">3</span> Rezepte verfügbar</b></div></div><div class="recipe-list" id="recipeList"></div></div>
-    <div class="quick-add-menu" id="quickAddMenu"><button id="importLinkBtn">🔗 Link</button><button id="importPhotoBtn">📷 Foto</button><button id="importFileBtn">📄 Datei</button><label style="display:block;padding:8px;font-size:0.9em"><input type="checkbox" id="pdfUseAi" checked> PDF zusätzlich mit lokaler KI ordnen (langsamer)</label><button id="manualRecipeBtn">✎ Manuell</button></div><input id="importPhotoInput" type="file" accept="image/*" capture="environment" hidden><input id="importFileInput" type="file" accept="image/*,.pdf,.txt" hidden><button class="floating-plus" id="newRecipeBtn" aria-label="Rezept hinzufügen" title="Rezept hinzufügen">＋</button>
+    <div class="quick-add-menu" id="quickAddMenu"><button id="importLinkBtn">🔗 Link</button><button id="importPhotoBtn">📷 Foto</button><button id="importFileBtn">📄 Datei</button><label style="display:block;padding:8px;font-size:0.9em"><input type="checkbox" id="pdfUseAi"> PDF zusätzlich mit lokaler KI ordnen (langsamer)</label><button id="manualRecipeBtn">✎ Manuell</button></div><input id="importPhotoInput" type="file" accept="image/*" capture="environment" hidden><input id="importFileInput" type="file" accept="image/*,.pdf,.txt" hidden><button class="floating-plus" id="newRecipeBtn" aria-label="Rezept hinzufügen" title="Rezept hinzufügen">＋</button>
   </section>
 
   <section id="detail" class="view"><div class="topbar"><div></div></div><div class="detail"><div><div class="detail-title"><h2 id="detailName">Kartoffelsuppe wie bei Oma</h2><p class="muted" id="detailDescription"></p><div class="detail-meta" id="detailMeta"></div><div class="control-row" style="margin-top:18px"><b>Portionen:</b><button class="btn secondary" id="minus">−</button><input class="number" id="servings" type="number" min="1" value="4"><button class="btn secondary" id="plus">＋</button><span class="muted">Original: 4 Portionen</span></div></div><div class="panel"><h3>Zubereitung</h3><div class="timer" id="stepTimer" hidden><span id="timerLabel">Timer</span><strong id="timerValue">00:00</strong><button class="btn secondary" id="stopTimer">Stoppen</button></div><div class="steps" id="steps"></div></div></div><div class="detail-side"><div class="detail-actions"><button class="btn secondary" id="printBtn">Drucken</button><button class="btn secondary" id="editBtn">Bearbeiten</button><button class="btn secondary" data-view="recipes">Zurück</button></div><div class="panel"><h3>Zutaten</h3><div class="ingredients" id="ingredients"></div></div></div><div class="panel detail-docs"><h3>Dokumentation</h3><div class="step-images" id="stepImages"></div></div></div></section>
@@ -195,6 +195,29 @@ async function importLink(url){$('#linkImportModal').classList.remove('open');oc
 let ocrAutoOpenEditor=false;
  async function openOcrReview(file,kind){if(!file)return;closeImportMenu();ocrAutoOpenEditor=true;ocrState.kind=kind;ocrState.image=await fileData(file);$('#ocrSourcePreview').src=ocrState.image;$('#ocrWarning').hidden=true;$('#ocrReviewModal').classList.remove('open');toast('Gesamtes Bild wird gelesen und direkt vorbereitet …');try{let plugin=window.Capacitor?.Plugins?.Ocr;if(!plugin?.recognize)throw new Error('OCR im Browser nicht verfügbar');let result=await plugin.recognize({image:ocrState.image});ocrState.raw=result.text||'';let rawLines=(result.lines||[]).map(x=>Object.assign({},x,{imageWidth:result.width,imageHeight:result.height}));if(!rawLines.length)rawLines=ocrState.raw.split(/\r?\n/).filter(Boolean).map(x=>({text:x}));prepareOcrLines(rawLines,result.width||1,result.height||1);ocrState.stage='title';$('#ocrImageAssignment').value='auto';if(!ocrState.lines.length)throw new Error('Kein Text erkannt');if(window.Capacitor?.Plugins?.LocalLlm)runLocalRecipeModel();else{ocrAutoOpenEditor=false;syncOcrFields();acceptOcrReview();}}catch(e){ocrAutoOpenEditor=false;let parsed=classifyRecipeText(ocrState.raw||'');prepareOcrLines([{text:parsed.title},...parsed.ingredients.split('\n').filter(Boolean).map(x=>({text:x})),...parsed.steps.split('\n').filter(Boolean).map(x=>({text:x})),...parsed.raw.split('\n').filter(Boolean).map(x=>({text:x}))]);syncOcrFields();if($('#ocrTitle').value&&$('#ocrIngredients').value&&$('#ocrSteps').value)acceptOcrReview();else{toast('Das Bild konnte nicht vollständig gelesen werden. Bitte Rezept manuell eingeben.');openEditor('new');}}}
 function acceptOcrReview(){let title=$('#ocrTitle').value.trim();let ingredients=$('#ocrIngredients').value.trim();let steps=$('#ocrSteps').value.trim();if(!title||!ingredients||!steps){syncOcrFields();title=$('#ocrTitle').value.trim();ingredients=$('#ocrIngredients').value.trim();steps=$('#ocrSteps').value.trim();}ingredients=normalizeIngredientLines(ingredients).join('\n');steps=normalizeStepLines(steps).join('\n');if(!title||!ingredients||!steps){toast('Bitte Titel, Zutaten und Zubereitung prüfen.');return}let assignment=$('#ocrImageAssignment').value;if(assignment==='auto')assignment='documentation';$('#ocrReviewModal').classList.remove('open');openEditor('new');$('#formName').value=title;$('#formIngredients').value=ingredients;setEditorSteps(steps.split('\n'));$('#formSource').value=ocrState.sourceUrl||'';pendingTitleImage='';pendingExtraImages=[];if(assignment==='title')pendingTitleImage=ocrState.image;if(assignment==='documentation'&&ocrState.image)pendingExtraImages=[ocrState.image];renderEditImages();prepareTextAreas();toast('Automatisch geordnet – jetzt im Editor prüfen.');}
+// PDF.js is bundled locally; never execute PDF-embedded scripting.
+let pdfLibraryPromise;
+function loadPdfLibrary(){
+ if(window.pdfjsLib)return Promise.resolve(window.pdfjsLib);
+ if(!pdfLibraryPromise)pdfLibraryPromise=new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='vendor/pdfjs/pdf.min.js';s.onload=()=>resolve(window.pdfjsLib);s.onerror=()=>{pdfLibraryPromise=null;reject(Error('PDF-Textleser nicht verfügbar'))};document.head.appendChild(s)});
+ return pdfLibraryPromise;
+}
+async function readPdfText(file,onPage=()=>{}){
+ const lib=await loadPdfLibrary();lib.GlobalWorkerOptions.workerSrc='vendor/pdfjs/pdf.worker.min.js';
+ const task=lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,enableXfa:false});
+ try{const doc=await task.promise,pages=[];for(let i=1;i<=doc.numPages;i++){const page=await doc.getPage(i),content=await page.getTextContent();let text='';for(const item of content.items){if(typeof item.str!=='string')continue;text+=item.str+(item.hasEOL?'\n':' ')}pages.push({page:i,text:text.replace(/[ \t]+\n/g,'\n').trim()});onPage(pages.slice());}return pages;}finally{await task.destroy();}
+}
+// Join numbered paragraphs across line and page breaks without inventing content.
+function classifyPdfRecipe(raw){
+ const parsed=classifyRecipeText(raw),lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const start=lines.findIndex(x=>/^zutaten\b/i.test(x)),end=lines.findIndex((x,i)=>i>start&&/^zubereitung\s*:?$/i.test(x));
+ if(start<0||end<0)return parsed;
+ parsed.ingredients=lines.slice(start+1,end).filter(x=>!/^f[üu]r (den|die|das)\b/i.test(x)).join('\n');
+ const after=lines.slice(end+1),steps=[];let current='';
+ for(const line of after){if(/^rezept online ansehen$/i.test(line))break;const marker=line.match(/^\d+\s*[.)]\s*(.*)$/);if(marker){if(current)steps.push(current);current=marker[1];}else if(current)current=current.replace(/-$/,'')+(current.endsWith('-')?'':' ')+line;}
+ if(current)steps.push(current);if(steps.length)parsed.steps=steps.join('\n');
+ return parsed;
+}
 // Photo imports stay in the editor even when OCR or the model fails.
 let photoImportRun=0;
 openOcrReview=async function(file,kind){
@@ -208,31 +231,49 @@ openOcrReview=async function(file,kind){
  let listener=null,pdfListener=null,rawEdited=false;
  const rawField=$('#photoImportRaw'),onRawEdit=()=>{rawEdited=true};rawField.addEventListener('input',onRawEdit);
  const edited=new Set(),trackEdit=e=>edited.add(e.target.id);
- for(const id of ['formName','formIngredients'])document.getElementById(id).addEventListener('input',trackEdit);
+ for(const id of ['formName','formIngredients','formSource'])document.getElementById(id).addEventListener('input',trackEdit);
  const removeListeners=()=>{for(const handle of [listener,pdfListener])if(handle?.remove)Promise.resolve(handle.remove()).catch(console.warn);listener=null;pdfListener=null;};
+ const detachEdits=()=>{rawField.removeEventListener('input',onRawEdit);for(const id of ['formName','formIngredients','formSource'])document.getElementById(id).removeEventListener('input',trackEdit);};
+ const skip=$('#photoImportSkip');let deadline=null;
+ const finishEarly=timedOut=>{if(!active())return;photoImportRun++;clearTimeout(deadline);skip.hidden=true;save.disabled=false;removeListeners();detachEdits();status.hidden=false;status.textContent=(timedOut?'Zeitlimit von 30 Sekunden erreicht. Die automatische Auswertung wurde nicht abgewartet.':'Automatische Verarbeitung beendet.')+' Vorhandener Rohtext bleibt erhalten; bitte das Rezept manuell ergänzen.'+note;};
  save.disabled=true;
  try{
-  const skip=$('#photoImportSkip');skip.hidden=false;skip.onclick=()=>{if(!active())return;photoImportRun++;skip.hidden=true;save.disabled=false;removeListeners();status.textContent='Automatische Verarbeitung beendet. Vorhandener Rohtext bleibt erhalten; bitte das Rezept manuell ergänzen.'+note;};
+  skip.hidden=false;skip.onclick=()=>finishEarly(false);
+  if(isPdf)deadline=setTimeout(()=>finishEarly(true),30000);
   if(isPdf&&file.size>20*1024*1024)throw Error('PDF ist größer als 20 MB');
   progress(isPdf?'PDF wird vorbereitet …':'Foto wird vorbereitet …');
   const image=await fileData(file); if(!active())return;
   ocrState={image:isPdf?'':image,raw:'',kind,sourceUrl:'',lines:[],roles:[],regions:{title:null,ingredient:null,step:null},stage:'title',selected:[]};
   if(!isPdf){pendingExtraImages=[image];renderEditImages();}
-  progress('Texterkennung läuft …');
-  const ocr=isPdf?window.Capacitor?.Plugins?.PdfOcr:window.Capacitor?.Plugins?.Ocr;
-  if(!ocr?.recognize)throw Error('Texterkennung ist auf diesem Gerät nicht verfügbar');
-  if(isPdf&&ocr.addListener){try{pdfListener=await ocr.addListener('progress',event=>progress('PDF-Texterkennung: Seite '+event.page+' von '+event.pageCount+' …'));}catch(e){console.warn('PDF-Fortschritt nicht verfügbar',e)}}
+  let pdfPages=null;
+  const retainPdfPages=pages=>{if(!active()||rawEdited)return;const text=pages.map(p=>p.text||'').join('\n');if(text.trim()){rawField.value=text;$('#photoImportRawField').hidden=false;}};
+  if(isPdf){try{progress('PDF-Text wird gelesen …');pdfPages=await readPdfText(file,retainPdfPages);retainPdfPages(pdfPages)}catch(e){console.warn('PDF-Textleser, versuche OCR',e?.message||String(e))}if(!active())return;}
+  const needsOcr=!isPdf||!pdfPages||pdfPages.some(p=>!p.text.trim());
+  let result={};
+  if(needsOcr){
+   progress('Texterkennung läuft …');
+   const ocr=isPdf?window.Capacitor?.Plugins?.PdfOcr:window.Capacitor?.Plugins?.Ocr;
+   if(!ocr?.recognize){if(!pdfPages?.some(p=>p.text.trim()))throw Error('Texterkennung ist auf diesem Gerät nicht verfügbar');}
+   else{
+    if(isPdf&&ocr.addListener){try{pdfListener=await ocr.addListener('progress',event=>progress('PDF-Texterkennung: Seite '+event.page+' von '+event.pageCount+' …'));}catch(e){console.warn('PDF-Fortschritt nicht verfügbar',e)}}
+    if(!active())return;
+    try{result=await ocr.recognize(isPdf?{pdf:image}:{image})}catch(e){if(!pdfPages?.some(p=>p.text.trim()))throw e;console.warn('OCR fehlgeschlagen; vorhandenen Text behalten',e)}
+   }
+  }
   if(!active())return;
-  const result=await ocr.recognize(isPdf?{pdf:image}:{image});if(!active())return;
-  const pages=Array.isArray(result?.pages)?result.pages:[];
+  const nativePages=Array.isArray(result?.pages)?result.pages:[];
+  const pages=pdfPages?pdfPages.map((p,i)=>p.text.trim()?p:(nativePages[i]||p)):nativePages;
   const lines=isPdf?[]:(Array.isArray(result?.lines)?result.lines:[]);
   const pageText=pages.map(p=>String(p.text||((p.lines||[]).map(x=>typeof x==='string'?x:x.text||'').join('\n')))).join('\n');
   const raw=String((isPdf&&pages.length?pageText:result?.text)||lines.map(x=>typeof x==='string'?x:x.text||'').join('\n'));
   ocrState.raw=raw;if(!rawEdited)rawField.value=raw;$('#photoImportRawField').hidden=!rawField.value;
   if(!raw.trim())throw Error('Kein Text erkannt');
-  const parsed=classifyRecipeLayout(raw,lines);
+  const parsed=isPdf?classifyPdfRecipe(raw):classifyRecipeLayout(raw,lines);
+  if(isPdf)put('#formSource',file.name);
   put('#formName',parsed.title);put('#formIngredients',parsed.ingredients);const mayApplySteps=editorStepRevision===initialStepRevision;if(mayApplySteps && !$('#formSteps').value)setEditorSteps(parsed.steps?parsed.steps.split('\n'):[]);const suggestedStepRevision=editorStepRevision;prepareTextAreas();
-  if(isPdf&&!$('#pdfUseAi').checked){progress('Schneller Import ohne KI: OCR-Vorschläge und Rohtext sind bereit. Bitte alle Angaben anhand der Vorlage prüfen und ergänzen.');return;}
+  const missingPdfPages=isPdf&&pages.some(p=>!String(p.text||((p.lines||[]).map(x=>typeof x==='string'?x:x.text||'').join(''))).trim());
+  if(missingPdfPages){progress('Einige PDF-Seiten enthalten keinen erkannten Text. Bitte Vorlage und Rohtext prüfen und fehlende Angaben ergänzen.');return;}
+  if(isPdf&&!$('#pdfUseAi').checked){progress('Schneller Import ohne KI: Vorschläge und Rohtext sind bereit. Bitte alle Angaben anhand der Vorlage prüfen und ergänzen.');return;}
   const model=window.Capacitor?.Plugins?.LocalLlm;
   if(!model?.analyzeRecipe){progress('Lokale KI nicht verfügbar. OCR-Text ist erhalten; bitte die Felder manuell prüfen und ergänzen.');return;}
   progress('Lokale KI wird vorbereitet …');
@@ -271,7 +312,7 @@ openOcrReview=async function(file,kind){
   if(mayApplySteps && editorStepRevision===suggestedStepRevision && !invalidSteps && $('#formSteps').value===formatEditorSteps(parsed.steps?parsed.steps.split('\n'):[]))setEditorSteps(stepValues);
   prepareTextAreas();progress(invalidSteps?'KI-Zubereitung enthält Zutaten oder doppelte Schritte und wurde nicht übernommen. Bitte Zubereitung anhand von Vorlage und Rohtext prüfen und ergänzen.':'KI-Vorschlag erstellt. Bitte alle Angaben mit der Vorlage und dem Rohtext vergleichen und ergänzen.');
  }catch(e){progress('Import nicht vollständig: '+(e?.message||String(e))+'. Bitte Vorlage und vorhandenen Rohtext prüfen und die fehlenden Angaben manuell ergänzen.');}
- finally{rawField.removeEventListener('input',onRawEdit);for(const id of ['formName','formIngredients'])document.getElementById(id).removeEventListener('input',trackEdit);removeListeners();if(run===photoImportRun){save.disabled=false;$('#photoImportSkip').hidden=true;}}
+ finally{clearTimeout(deadline);detachEdits();removeListeners();if(run===photoImportRun){save.disabled=false;$('#photoImportSkip').hidden=true;}}
 };
 async function handleImportFile(file,kind){if(!file)return;const pdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name);if(pdf){await openOcrReview(file,'pdf');return}if(file.type==='text/plain'||/\.txt$/i.test(file.name)){closeImportMenu();openEditor('new');toast('Diese Datei kann noch nicht automatisch gelesen werden. Bitte anhand der Datei manuell übertragen.');return}if(!file.type.startsWith('image/')){closeImportMenu();openEditor('new');toast('Dateityp wird nicht unterstützt.');return}await openOcrReview(file,kind);}
 $('#newRecipeBtn').onclick=()=>$('#quickAddMenu').classList.toggle('open');$('#manualRecipeBtn').onclick=()=>{closeImportMenu();openEditor('new')};$('#importLinkBtn').onclick=()=>{closeImportMenu();$('#linkImportModal').classList.add('open');$('#importUrl').focus()};$('#importPhotoBtn').onclick=()=>$('#importPhotoInput').click();$('#importFileBtn').onclick=()=>$('#importFileInput').click();$('#importPhotoInput').onchange=e=>handleImportFile(e.target.files[0],'photo');$('#importFileInput').onchange=e=>handleImportFile(e.target.files[0],'file');$('#closeLinkImport').onclick=()=>$('#linkImportModal').classList.remove('open');$('#cancelLinkImport').onclick=()=>$('#linkImportModal').classList.remove('open');$('#continueLinkImport').onclick=()=>{let url=$('#importUrl').value.trim();if(!/^https?:\/\//i.test(url)){toast('Bitte einen vollständigen Link mit https:// eingeben.');return}importLink(url);};$('#editBtn').onclick=()=>openEditor('edit'); $('#closeEditor').onclick=()=>$('#editorModal').classList.remove('open'); $('#cancelEditor').onclick=()=>$('#editorModal').classList.remove('open'); $('#formExtraImages').onchange=renderEditImages; $('#removeTitleImage').onclick=()=>{pendingTitleImage='';$('#formTitleImage').value='';toast('Titelbild entfernt.');};
@@ -281,7 +322,7 @@ $('#closeOcrReview').onclick=()=>$('#ocrReviewModal').classList.remove('open');$
 async function fileData(file){return new Promise((resolve,reject)=>{if(!file)return resolve('');let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});}
 $('#saveEditor').onclick=async()=>{let name=$('#formName').value.trim();let description=$('#formDescription').value.trim();let importRaw=$('#photoImportRaw').value;let tag=$('#formTag').value.trim()||'Ohne Tag';let source=$('#formSource').value.trim();let duration=Math.max(1,Number($('#formDuration').value)||0);let servings=Math.max(1,Number($('#formServings').value)||4);let icon=$('#formTitleEmoji').value.trim()||'🍲';let ingredients=$('#formIngredients').value.split('\n').map(x=>x.trim()).filter(Boolean).map(parseIngredient);let steps=getEditorSteps().filter(x=>x.trim());if(!name||!ingredients.length||!steps.length){toast('Bitte Name, Zutaten und Zubereitung ausfüllen.');return}let titleFile=$('#formTitleImage').files[0];let newTitle=titleFile?await fileData(titleFile):pendingTitleImage;let added=[];for(let f of [...$('#formExtraImages').files])added.push(await fileData(f));let newExtras=[...pendingExtraImages,...added];let now=new Date().toISOString();if($('#editorTitle').textContent==='Rezept hinzufügen'){recipes.unshift({name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,checkedIngredients:[],activeStep:0,createdAt:now,updatedAt:now});selectedRecipeIndex=0;extraImages=newExtras;renderRecipes($('#search').value)}else{let r=recipes[selectedRecipeIndex];Object.assign(r,{name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,updatedAt:now});$('#detailName').textContent=name;$('#detailDescription').textContent=description;$('#detailMeta').textContent='Erstellt: '+formatDate(r.createdAt)+' · Zuletzt bearbeitet: '+formatDate(r.updatedAt);originalServings=servings;baseIngredients=ingredients;recipeSteps=steps;extraImages=newExtras;$('#servings').value=servings;renderIngredients();renderSteps();renderRecipes($('#search').value)}saveLocal();$('#editorModal').classList.remove('open');toast('Rezept gespeichert.');};
 $('#deleteFromEditor').onclick=()=>{if(!confirm('Rezept wirklich löschen?'))return;if(!confirm('Wirklich endgültig löschen? Dieser Schritt kann nicht rückgängig gemacht werden.'))return;recipes.splice(selectedRecipeIndex,1);saveLocal();$('#editorModal').classList.remove('open');showView('recipes');renderRecipes($('#search').value);toast('Rezept gelöscht.');};
-const APP_VERSION='0.28.0'; const UPDATE_REPO='skymenn12/kochfreude-app';
+const APP_VERSION='0.29.0'; const UPDATE_REPO='skymenn12/kochfreude-app';
 async function checkGitHubUpdate(){let status=$('#updateStatus');status.textContent='Suche nach einer neuen Version …';try{let r=await fetch('https://api.github.com/repos/'+UPDATE_REPO+'/releases/latest',{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)throw new Error('GitHub '+r.status);let release=await r.json();let apk=(release.assets||[]).find(a=>a.name.toLowerCase().endsWith('.apk'));if(!apk){status.textContent='Keine APK im neuesten Release gefunden.';return}if(release.tag_name.replace(/^v/,'')===APP_VERSION){status.textContent='Die App ist aktuell ('+APP_VERSION+').';return}status.innerHTML='Neue Version verfügbar: <b>'+release.tag_name+'</b> <a class="btn secondary" target="_blank" rel="noopener" href="'+apk.browser_download_url+'">APK herunterladen</a>';toast('Neue Löffelweisheit-Version gefunden.');}catch(e){status.textContent='Updateprüfung nicht möglich. Bitte Internetverbindung prüfen.';}}
 $('#closeSettings').onclick=()=>$('#settingsModal').classList.remove('open');$('#doneSettings').onclick=()=>$('#settingsModal').classList.remove('open');$('#checkUpdates').onclick=checkGitHubUpdate;
 if(window.kochfreude){window.kochfreude.getVersion().then(v=>$('#appVersion').textContent=v);window.kochfreude.onUpdateStatus(d=>{if(d.status==='available')toast('Neue Version wird geladen.');if(d.status==='downloaded')toast('Update bereit. Neustart zum Installieren.');});}else{$('#appVersion').textContent=APP_VERSION;}
