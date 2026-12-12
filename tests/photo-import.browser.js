@@ -90,7 +90,7 @@
   let stackedRaw=stacked.map(x=>x.text).join('\n');
   window.Capacitor.Plugins={Ocr:{recognize:async()=>({text:stackedRaw,lines:stacked,width:700,height:500})},LocalLlm:{analyzeRecipe:async()=>({text:JSON.stringify({title:'Drachensuppe',ingredients:['2 Kartoffeln','1 Drache'],steps:['Zaubern.']})})}};
   await openOcrReview(file,'photo');
-  assert($('#formName').value==='Suppe'&&$('#formIngredients').value==='2 Kartoffeln\nSalz'&&$('#formSteps').value==='Kartoffeln kochen.','hallucinated AI output must not overwrite geometry fallback');
+  assert($('#formName').value==='Suppe'&&$('#formIngredients').value==='2 Kartoffeln\nSalz'&&$('#formSteps').value==='- Kartoffeln kochen.','hallucinated AI output must not overwrite geometry fallback');
   assert($('#photoImportRaw').value===stackedRaw&&pendingExtraImages.length===1,'hallucination must preserve raw and photo');
   const ambiguous=[box('Suppe',20,10),box('Zutaten',20,50,180),box('Zubereitung',100,55,180),box('2 Kartoffeln',20,90),box('Kartoffeln kochen.',100,120)];
   window.Capacitor.Plugins={Ocr:{recognize:async()=>({text:ambiguous.map(x=>x.text).join('\n'),lines:ambiguous,width:700,height:500})}};
