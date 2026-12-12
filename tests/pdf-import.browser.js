@@ -1,6 +1,8 @@
 (async () => {
  const $=s=>document.querySelector(s), assert=(x,m)=>{if(!x)throw Error(m)};
  const pdf=new File(['%PDF-1.4'], 'rezept.pdf', {type:'application/pdf'});
+ assert($('#pdfUseAi').checked,'AI remains enabled by default');
+ $('#pdfUseAi').checked=false;
  let calls=0;
  window.Capacitor={Plugins:{PdfOcr:{recognize:async ({pdf})=>{calls++;assert(pdf.startsWith('data:application/pdf;base64,'),'PDF data URL');return {pageCount:1,pages:[{page:1,text:'Suppe\nZutaten\n2 Kartoffeln\nZubereitung\nKartoffeln kochen.'}]}}}}};
  await handleImportFile(pdf,'file');
@@ -19,9 +21,19 @@
  assert(!photoCalls&&removed===1,'PDF plugin and listener cleanup');
  assert($('#formSteps').value.includes('Kartoffeln kochen'),'page text parsed without mixed geometry');
  await $('#saveEditor').onclick();assert(recipes[0].importRaw.includes('Kartoffeln kochen.')&&recipes[0].extraImages.length===0,'recipe saves raw but not PDF as image');
+ let fastModelCalls=0;window.Capacitor.Plugins.LocalLlm={analyzeRecipe:async()=>{fastModelCalls++;throw Error('must not run')}};
+ window.Capacitor.Plugins.PdfOcr.recognize=async()=>({pages:[{text:'Suppe\nZutaten\n2 Kartoffeln\nZubereitung\nKartoffeln kochen.'}]});
+ await handleImportFile(pdf,'file');assert(!fastModelCalls&&status().includes('ohne KI')&&$('#photoImportRaw').value.includes('Kartoffeln kochen'),'PDF defaults to fast OCR without model');
+ $('#pdfUseAi').checked=true;
  window.Capacitor.Plugins.LocalLlm={analyzeRecipe:async()=>{throw Error('KI kaputt')}};
  window.Capacitor.Plugins.PdfOcr.recognize=async()=>({pages:[{page:1,text:'Suppe\nZutaten\n2 Kartoffeln\nZubereitung\nKartoffeln kochen.'}]});
  await handleImportFile(pdf,'file');assert(status().includes('KI kaputt')&&$('#photoImportRaw').value.includes('Kartoffeln kochen'),'model failure retains raw');
+ // A truncated model response must trigger one fresh, compact retry, not a JSON repair.
+ let attempts=0, prompts=[];const raw='Suppe\nZutaten\n2 Kartoffeln\nZubereitung\nKartoffeln kochen.';
+ window.Capacitor.Plugins.LocalLlm={analyzeRecipe:async ({prompt})=>{prompts.push(prompt);return {text:++attempts===1?'{"title":"Suppe","ingredients":["2 Kartoffeln"],"steps":["Kartoffeln ko':'{"title":"Suppe","ingredients":["2 Kartoffeln"],"steps":["Kartoffeln kochen."]}'}}};
+ await handleImportFile(pdf,'file');assert(attempts===2,'truncated JSON must retry once');assert(prompts[1].includes(raw),'retry must use complete OCR text');assert($('#formSteps').value.includes('Kartoffeln kochen')&&status().includes('KI-Vorschlag'),'valid retry is applied');assert($('#photoImportRaw').value===raw,'retry retains raw OCR');
+ attempts=0;window.Capacitor.Plugins.LocalLlm.analyzeRecipe=async()=>{attempts++;return {text:'{"title":"Suppe":"'}};
+ await handleImportFile(pdf,'file');assert(attempts===2&&status().includes('KI-Antwort')&&!status().includes('KI-Vorschlag'),'failed retry is not success');assert($('#photoImportRaw').value===raw&&!$('#saveEditor').disabled,'failed retry retains raw and enables save');
  window.Capacitor.Plugins.LocalLlm=undefined;
  for(const [result,error] of [[null,'beschädigt'],[{pages:[{text:''}]} ,'Kein Text erkannt']]){
   window.Capacitor.Plugins.PdfOcr.recognize=async()=>{if(!result)throw Error(error);return result};

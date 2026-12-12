@@ -27,7 +27,7 @@ import java.io.FileOutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Offline PDF rasterization and OCR. Input is a base64 string or PDF data URL. */
+/** Offline PDF text extraction with OCR fallback. Input is base64 or a PDF data URL. */
 @CapacitorPlugin(name = "PdfOcr")
 public class PdfOcrPlugin extends Plugin {
     private static final int MAX_BYTES = 20 * 1024 * 1024;
@@ -83,7 +83,6 @@ public class PdfOcrPlugin extends Plugin {
                     call.reject("Die PDF-Datei enthält mehr als 20 Seiten.", "TOO_MANY_PAGES");
                     return;
                 }
-                recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
                 JSONArray pages = new JSONArray();
                 JSONArray allLines = new JSONArray();
                 StringBuilder fullText = new StringBuilder();
@@ -95,6 +94,28 @@ public class PdfOcrPlugin extends Plugin {
                         double scale = (double) MAX_DIMENSION / Math.max(page.getWidth(), page.getHeight());
                         int width = Math.max(1, (int) Math.round(page.getWidth() * scale));
                         int height = Math.max(1, (int) Math.round(page.getHeight() * scale));
+                        String embeddedText = PdfTextLayer.extract(page);
+                        if (embeddedText != null) {
+                            if (i > 0) fullText.append("\n\n");
+                            fullText.append(embeddedText);
+                            JSONArray lines = new JSONArray();
+                            for (String line : embeddedText.split("\\r?\\n")) {
+                                if (line.trim().isEmpty()) continue;
+                                JSONObject item = new JSONObject();
+                                item.put("text", line.trim());
+                                item.put("page", i + 1);
+                                lines.put(item);
+                                allLines.put(item);
+                            }
+                            JSONObject pageResult = new JSONObject();
+                            pageResult.put("page", i + 1);
+                            pageResult.put("text", embeddedText);
+                            pageResult.put("width", width);
+                            pageResult.put("height", height);
+                            pageResult.put("lines", lines);
+                            pages.put(pageResult);
+                        } else {
+                        if (recognizer == null) recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
                         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                         try {
                             bitmap.eraseColor(Color.WHITE);
@@ -129,6 +150,7 @@ public class PdfOcrPlugin extends Plugin {
                             pages.put(pageResult);
                         } finally {
                             bitmap.recycle();
+                        }
                         }
                     }
                     JSObject progress = new JSObject();
