@@ -200,35 +200,46 @@ let photoImportRun=0;
 openOcrReview=async function(file,kind){
  if(!file)return;
  closeImportMenu(); openEditor('new');
- const run=++photoImportRun, status=$('#photoImportStatus'), save=$('#saveEditor'), initialStepRevision=editorStepRevision;
+ const run=++photoImportRun, status=$('#photoImportStatus'), save=$('#saveEditor'), initialStepRevision=editorStepRevision, isPdf=kind==='pdf';
+ const note=isPdf?' Das Original-PDF wird nicht gespeichert.':'';
  const active=()=>run===photoImportRun&&$('#editorModal').classList.contains('open');
- const progress=message=>{if(active()){status.hidden=false;status.textContent=message;}};
- const put=(selector,value)=>{if(active()&&!$(selector).value&&value)$(selector).value=value;};
- let listener=null;
+ const progress=message=>{if(active()){status.hidden=false;status.textContent=message+note;}};
+ const put=(selector,value)=>{if(active()&&!edited.has(selector.slice(1))&&!$(selector).value&&value)$(selector).value=value;};
+ let listener=null,pdfListener=null,rawEdited=false;
+ const rawField=$('#photoImportRaw'),onRawEdit=()=>{rawEdited=true};rawField.addEventListener('input',onRawEdit);
+ const edited=new Set(),trackEdit=e=>edited.add(e.target.id);
+ for(const id of ['formName','formIngredients'])document.getElementById(id).addEventListener('input',trackEdit);
+ const removeListeners=()=>{for(const handle of [listener,pdfListener])if(handle?.remove)Promise.resolve(handle.remove()).catch(console.warn);listener=null;pdfListener=null;};
  save.disabled=true;
  try{
-  progress('Foto wird vorbereitet …');
+  const skip=$('#photoImportSkip');skip.hidden=false;skip.onclick=()=>{if(!active())return;photoImportRun++;skip.hidden=true;save.disabled=false;removeListeners();status.textContent='Automatische Verarbeitung beendet. Vorhandener Rohtext bleibt erhalten; bitte das Rezept manuell ergänzen.'+note;};
+  if(isPdf&&file.size>20*1024*1024)throw Error('PDF ist größer als 20 MB');
+  progress(isPdf?'PDF wird vorbereitet …':'Foto wird vorbereitet …');
   const image=await fileData(file); if(!active())return;
-  ocrState={image,raw:'',kind,sourceUrl:'',lines:[],roles:[],regions:{title:null,ingredient:null,step:null},stage:'title',selected:[]};
-  pendingExtraImages=[image];renderEditImages();
-  const skip=$('#photoImportSkip');skip.hidden=false;skip.onclick=()=>{if(!active())return;photoImportRun++;skip.hidden=true;save.disabled=false;status.textContent='Automatische Verarbeitung beendet. Foto und vorhandener Rohtext bleiben erhalten; bitte das Rezept manuell ergänzen.';if(listener?.remove)Promise.resolve(listener.remove()).catch(console.warn);};
+  ocrState={image:isPdf?'':image,raw:'',kind,sourceUrl:'',lines:[],roles:[],regions:{title:null,ingredient:null,step:null},stage:'title',selected:[]};
+  if(!isPdf){pendingExtraImages=[image];renderEditImages();}
   progress('Texterkennung läuft …');
-  const ocr=window.Capacitor?.Plugins?.Ocr;
+  const ocr=isPdf?window.Capacitor?.Plugins?.PdfOcr:window.Capacitor?.Plugins?.Ocr;
   if(!ocr?.recognize)throw Error('Texterkennung ist auf diesem Gerät nicht verfügbar');
-  const result=await ocr.recognize({image});if(!active())return;
-  const lines=Array.isArray(result?.lines)?result.lines:[];
-  const raw=String(result?.text||lines.map(x=>typeof x==='string'?x:x.text||'').join('\n'));
-  ocrState.raw=raw;$('#photoImportRaw').value=raw;$('#photoImportRawField').hidden=!raw;
+  if(isPdf&&ocr.addListener){try{pdfListener=await ocr.addListener('progress',event=>progress('PDF-Texterkennung: Seite '+event.page+' von '+event.pageCount+' …'));}catch(e){console.warn('PDF-Fortschritt nicht verfügbar',e)}}
+  if(!active())return;
+  const result=await ocr.recognize(isPdf?{pdf:image}:{image});if(!active())return;
+  const pages=Array.isArray(result?.pages)?result.pages:[];
+  const lines=isPdf?[]:(Array.isArray(result?.lines)?result.lines:[]);
+  const pageText=pages.map(p=>String(p.text||((p.lines||[]).map(x=>typeof x==='string'?x:x.text||'').join('\n')))).join('\n');
+  const raw=String((isPdf&&pages.length?pageText:result?.text)||lines.map(x=>typeof x==='string'?x:x.text||'').join('\n'));
+  ocrState.raw=raw;if(!rawEdited)rawField.value=raw;$('#photoImportRawField').hidden=!rawField.value;
   if(!raw.trim())throw Error('Kein Text erkannt');
   const parsed=classifyRecipeLayout(raw,lines);
   put('#formName',parsed.title);put('#formIngredients',parsed.ingredients);const mayApplySteps=editorStepRevision===initialStepRevision;if(mayApplySteps && !$('#formSteps').value)setEditorSteps(parsed.steps?parsed.steps.split('\n'):[]);const suggestedStepRevision=editorStepRevision;prepareTextAreas();
   const model=window.Capacitor?.Plugins?.LocalLlm;
-  if(!model?.analyzeRecipe){progress('Lokale KI nicht verfügbar. OCR-Text und Foto sind erhalten; bitte die Felder manuell prüfen und ergänzen.');return;}
+  if(!model?.analyzeRecipe){progress('Lokale KI nicht verfügbar. OCR-Text ist erhalten; bitte die Felder manuell prüfen und ergänzen.');return;}
   progress('Lokale KI wird vorbereitet …');
   if(model.addListener){try{listener=await model.addListener('modelProgress',event=>{const labels={verify:'KI-Modell wird geprüft',download:'KI-Modell wird heruntergeladen',initialization:'KI-Modell wird initialisiert',initializing:'KI-Modell wird initialisiert',inference:'KI ordnet das Rezept',complete:'KI-Antwort wird geprüft',error:'KI meldet einen Fehler'};const label=labels[event?.stage]||'Lokale KI arbeitet';let n=event?.progress;progress(label+(typeof n==='number'&&Number.isFinite(n)?' ('+Math.round(n)+' %)':'')+' …');});}catch(e){console.warn('Modellfortschritt nicht verfügbar',e);}}
   if(!active())return;
   const prompt='Ordne den folgenden OCR-Text als Rezept. Erfinde nichts. Antworte nur als JSON mit title (Text), ingredients (Liste), steps (Liste) und uncertain (Liste).\n\n'+raw;
   const answer=await model.analyzeRecipe({prompt});if(!active())return;
+  if(rawEdited){progress('Rohtext wurde bearbeitet. Der ältere KI-Vorschlag wurde nicht übernommen; bitte die Felder manuell prüfen.');return;}
   const data=JSON.parse(String(answer?.text||'').replace(/^```json\s*/i,'').replace(/```$/,'').trim());
   if(!data||typeof data.title!=='string'||!data.title.trim()||!Array.isArray(data.ingredients)||!data.ingredients.some(x=>typeof x==='string'&&x.trim())||!Array.isArray(data.steps)||!data.steps.some(x=>typeof x==='string'&&x.trim()))throw Error('Die KI-Antwort ist unvollständig');
   // Replace only untouched OCR suggestions; never overwrite edits made while waiting.
@@ -247,19 +258,21 @@ openOcrReview=async function(file,kind){
   const unsupported=($('#formName').value===parsed.title&&!supported(data.title))||!supported(ingredientValue)||!supported(stepValues.join(' '));
   if(unsupported)throw Error('KI-Antwort enthält nicht im OCR-Text belegte Angaben');
   const invalidSteps=!stepKeys.length||stepKeys.some(x=>ingredientKeys.has(x))||new Set(stepKeys).size!==stepKeys.length;
-  for(const [selector,oldValue,newValue] of [['#formName',parsed.title,data.title],['#formIngredients',parsed.ingredients,ingredientValue]])if($(selector).value===oldValue)$(selector).value=newValue;
+  for(const [selector,oldValue,newValue] of [['#formName',parsed.title,data.title],['#formIngredients',parsed.ingredients,ingredientValue]])if(!edited.has(selector.slice(1))&&$(selector).value===oldValue)$(selector).value=newValue;
   if(mayApplySteps && editorStepRevision===suggestedStepRevision && !invalidSteps && $('#formSteps').value===formatEditorSteps(parsed.steps?parsed.steps.split('\n'):[]))setEditorSteps(stepValues);
-  prepareTextAreas();progress(invalidSteps?'KI-Zubereitung enthält Zutaten oder doppelte Schritte und wurde nicht übernommen. Bitte Zubereitung anhand von Foto und Rohtext prüfen und ergänzen.':'KI-Vorschlag erstellt. Bitte alle Angaben mit dem Foto und Rohtext vergleichen und ergänzen.');
- }catch(e){progress('Import nicht vollständig: '+(e?.message||String(e))+'. Bitte Foto und vorhandenen Rohtext prüfen und die fehlenden Angaben manuell ergänzen.');}
- finally{if(listener?.remove)try{await listener.remove();}catch(e){console.warn(e)}if(run===photoImportRun){save.disabled=false;$('#photoImportSkip').hidden=true;}}
+  prepareTextAreas();progress(invalidSteps?'KI-Zubereitung enthält Zutaten oder doppelte Schritte und wurde nicht übernommen. Bitte Zubereitung anhand von Vorlage und Rohtext prüfen und ergänzen.':'KI-Vorschlag erstellt. Bitte alle Angaben mit der Vorlage und dem Rohtext vergleichen und ergänzen.');
+ }catch(e){progress('Import nicht vollständig: '+(e?.message||String(e))+'. Bitte Vorlage und vorhandenen Rohtext prüfen und die fehlenden Angaben manuell ergänzen.');}
+ finally{rawField.removeEventListener('input',onRawEdit);for(const id of ['formName','formIngredients'])document.getElementById(id).removeEventListener('input',trackEdit);removeListeners();if(run===photoImportRun){save.disabled=false;$('#photoImportSkip').hidden=true;}}
 };
-async function handleImportFile(file,kind){if(!file)return;if(file.type==='application/pdf'||file.type==='text/plain'){closeImportMenu();openEditor('new');toast('Diese Datei kann noch nicht automatisch gelesen werden. Bitte anhand der Datei manuell übertragen.');return}await openOcrReview(file,kind);}
+async function handleImportFile(file,kind){if(!file)return;const pdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name);if(pdf){await openOcrReview(file,'pdf');return}if(file.type==='text/plain'||/\.txt$/i.test(file.name)){closeImportMenu();openEditor('new');toast('Diese Datei kann noch nicht automatisch gelesen werden. Bitte anhand der Datei manuell übertragen.');return}if(!file.type.startsWith('image/')){closeImportMenu();openEditor('new');toast('Dateityp wird nicht unterstützt.');return}await openOcrReview(file,kind);}
 $('#newRecipeBtn').onclick=()=>$('#quickAddMenu').classList.toggle('open');$('#manualRecipeBtn').onclick=()=>{closeImportMenu();openEditor('new')};$('#importLinkBtn').onclick=()=>{closeImportMenu();$('#linkImportModal').classList.add('open');$('#importUrl').focus()};$('#importPhotoBtn').onclick=()=>$('#importPhotoInput').click();$('#importFileBtn').onclick=()=>$('#importFileInput').click();$('#importPhotoInput').onchange=e=>handleImportFile(e.target.files[0],'photo');$('#importFileInput').onchange=e=>handleImportFile(e.target.files[0],'file');$('#closeLinkImport').onclick=()=>$('#linkImportModal').classList.remove('open');$('#cancelLinkImport').onclick=()=>$('#linkImportModal').classList.remove('open');$('#continueLinkImport').onclick=()=>{let url=$('#importUrl').value.trim();if(!/^https?:\/\//i.test(url)){toast('Bitte einen vollständigen Link mit https:// eingeben.');return}importLink(url);};$('#editBtn').onclick=()=>openEditor('edit'); $('#closeEditor').onclick=()=>$('#editorModal').classList.remove('open'); $('#cancelEditor').onclick=()=>$('#editorModal').classList.remove('open'); $('#formExtraImages').onchange=renderEditImages; $('#removeTitleImage').onclick=()=>{pendingTitleImage='';$('#formTitleImage').value='';toast('Titelbild entfernt.');};
+// Clearing the picker after capturing the File permits selecting the same file again.
+for(const [selector,kind] of [['#importPhotoInput','photo'],['#importFileInput','file']])$(selector).onchange=e=>{const file=e.target.files[0];e.target.value='';handleImportFile(file,kind);};
 $('#closeOcrReview').onclick=()=>$('#ocrReviewModal').classList.remove('open');$('#cancelOcrReview').onclick=()=>$('#ocrReviewModal').classList.remove('open');$('#acceptOcrReview').onclick=acceptOcrReview;$('#ocrYes').onclick=()=>answerOcr(true);$('#ocrNo').onclick=()=>answerOcr(false);$('#ocrManualSelect').onclick=startManualOcrSelection;$('#ocrAi').onclick=runLocalRecipeModel;
 async function fileData(file){return new Promise((resolve,reject)=>{if(!file)return resolve('');let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});}
 $('#saveEditor').onclick=async()=>{let name=$('#formName').value.trim();let description=$('#formDescription').value.trim();let importRaw=$('#photoImportRaw').value;let tag=$('#formTag').value.trim()||'Ohne Tag';let source=$('#formSource').value.trim();let duration=Math.max(1,Number($('#formDuration').value)||0);let servings=Math.max(1,Number($('#formServings').value)||4);let icon=$('#formTitleEmoji').value.trim()||'🍲';let ingredients=$('#formIngredients').value.split('\n').map(x=>x.trim()).filter(Boolean).map(parseIngredient);let steps=getEditorSteps().filter(x=>x.trim());if(!name||!ingredients.length||!steps.length){toast('Bitte Name, Zutaten und Zubereitung ausfüllen.');return}let titleFile=$('#formTitleImage').files[0];let newTitle=titleFile?await fileData(titleFile):pendingTitleImage;let added=[];for(let f of [...$('#formExtraImages').files])added.push(await fileData(f));let newExtras=[...pendingExtraImages,...added];let now=new Date().toISOString();if($('#editorTitle').textContent==='Rezept hinzufügen'){recipes.unshift({name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,checkedIngredients:[],activeStep:0,createdAt:now,updatedAt:now});selectedRecipeIndex=0;extraImages=newExtras;renderRecipes($('#search').value)}else{let r=recipes[selectedRecipeIndex];Object.assign(r,{name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,updatedAt:now});$('#detailName').textContent=name;$('#detailDescription').textContent=description;$('#detailMeta').textContent='Erstellt: '+formatDate(r.createdAt)+' · Zuletzt bearbeitet: '+formatDate(r.updatedAt);originalServings=servings;baseIngredients=ingredients;recipeSteps=steps;extraImages=newExtras;$('#servings').value=servings;renderIngredients();renderSteps();renderRecipes($('#search').value)}saveLocal();$('#editorModal').classList.remove('open');toast('Rezept gespeichert.');};
 $('#deleteFromEditor').onclick=()=>{if(!confirm('Rezept wirklich löschen?'))return;if(!confirm('Wirklich endgültig löschen? Dieser Schritt kann nicht rückgängig gemacht werden.'))return;recipes.splice(selectedRecipeIndex,1);saveLocal();$('#editorModal').classList.remove('open');showView('recipes');renderRecipes($('#search').value);toast('Rezept gelöscht.');};
-const APP_VERSION='0.26.0'; const UPDATE_REPO='skymenn12/kochfreude-app';
+const APP_VERSION='0.27.0'; const UPDATE_REPO='skymenn12/kochfreude-app';
 async function checkGitHubUpdate(){let status=$('#updateStatus');status.textContent='Suche nach einer neuen Version …';try{let r=await fetch('https://api.github.com/repos/'+UPDATE_REPO+'/releases/latest',{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)throw new Error('GitHub '+r.status);let release=await r.json();let apk=(release.assets||[]).find(a=>a.name.toLowerCase().endsWith('.apk'));if(!apk){status.textContent='Keine APK im neuesten Release gefunden.';return}if(release.tag_name.replace(/^v/,'')===APP_VERSION){status.textContent='Die App ist aktuell ('+APP_VERSION+').';return}status.innerHTML='Neue Version verfügbar: <b>'+release.tag_name+'</b> <a class="btn secondary" target="_blank" rel="noopener" href="'+apk.browser_download_url+'">APK herunterladen</a>';toast('Neue Löffelweisheit-Version gefunden.');}catch(e){status.textContent='Updateprüfung nicht möglich. Bitte Internetverbindung prüfen.';}}
 $('#closeSettings').onclick=()=>$('#settingsModal').classList.remove('open');$('#doneSettings').onclick=()=>$('#settingsModal').classList.remove('open');$('#checkUpdates').onclick=checkGitHubUpdate;
 if(window.kochfreude){window.kochfreude.getVersion().then(v=>$('#appVersion').textContent=v);window.kochfreude.onUpdateStatus(d=>{if(d.status==='available')toast('Neue Version wird geladen.');if(d.status==='downloaded')toast('Update bereit. Neustart zum Installieren.');});}else{$('#appVersion').textContent=APP_VERSION;}

@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AlarmPlugin.class);
         registerPlugin(PrintPlugin.class);
         registerPlugin(OcrPlugin.class);
+        registerPlugin(PdfOcrPlugin.class);
         registerPlugin(LocalLlmPlugin.class);
         super.onCreate(savedInstanceState);
     }
