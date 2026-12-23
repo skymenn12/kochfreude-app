@@ -42,6 +42,19 @@ main{max-width:1500px;width:100%;margin:auto;padding:34px 23px 70px}.topbar{disp
 @media print{body{background:#fff;font-size:12pt}.topbar,.detail-title .control-row,.detail-actions,.btn,.floating-plus,.hero-mark,.modal,.toast,.timer,.ingredient-check{display:none!important}.detail-title{box-shadow:none;border:0;padding:0;margin-bottom:16px}.detail-title h2{font-size:24pt}.detail{grid-template-columns:1fr 0.7fr;gap:24px}.panel{box-shadow:none;border:1px solid #bbb;padding:15px}.detail .panel{break-inside:avoid}.ingredient.checked b,.ingredient.checked strong{text-decoration:none;color:inherit}.ingredient.focused{background:transparent}.note{background:#fff3c9}.view:not(#detail){display:none!important}.view#detail{display:block!important}main{padding:0;max-width:none}}
 @media(max-width:980px){main{padding:22px 9px 45px}.grid,.detail{grid-template-columns:1fr}.hero-mark{display:none}.step-images{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){body{font-size:17px}.topbar{align-items:flex-start;flex-direction:column}.topbar h1{font-size:34px}.top-actions{justify-content:flex-start}.recipe{grid-template-columns:58px 1fr}.recipe-img{width:58px;height:58px}.recipe>button{grid-column:2;text-align:left}.import-options{grid-template-columns:1fr}.panel{padding:18px}}
+#stepTimer[hidden]{display:none}.timer{flex-wrap:wrap}.detail-actions .btn,.detail-title h2{overflow-wrap:anywhere}
+@media(max-width:620px){.searchbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.searchbar input{min-width:0;width:100%;grid-column:1/-1}.searchbar #settingsBtn{justify-self:end}.edit-grid{grid-template-columns:minmax(0,1fr)}.modal{padding:18px}.modal-actions{flex-wrap:wrap}.detail-actions{grid-template-columns:repeat(3,minmax(0,1fr))}.detail>*{min-width:0}.floating-plus{right:18px;bottom:18px}}
+/* Allow enlarged text and file controls to reflow without widening their containers. */
+.searchbar input,.searchbar button,.recipe>*,.field,.field input,.field select,.field textarea,
+.modal-head h2,fieldset,#backupSection,.panel{min-width:0}
+.recipe{grid-template-columns:96px minmax(0,1fr)}
+.recipe h4,.recipe p,.modal h2,button,fieldset,legend{overflow-wrap:anywhere}
+.modal-head{align-items:flex-start}.close{min-width:44px;min-height:44px;flex:0 0 44px;line-height:1}
+.modal .btn{max-width:100%;white-space:normal}
+.field input[type=file]{max-width:100%}
+@media(max-width:980px){.searchbar{flex-wrap:wrap}.searchbar input{flex:1 1 100%}}
+@media(max-width:620px){.recipe{grid-template-columns:58px minmax(0,1fr)}.searchbar{grid-template-columns:minmax(0,1fr) minmax(0,auto)}.searchbar button{max-width:100%}}
+@media(max-width:400px){.searchbar{grid-template-columns:minmax(0,1fr)}.searchbar #settingsBtn{justify-self:stretch}}
 @media print{main{padding:0}.detail{grid-template-columns:minmax(0,1fr) minmax(0,.7fr)}.detail>*,.detail-side{min-width:0}.detail .panel{break-inside:auto}.step.active{background:transparent;box-shadow:none}.ingredient>strong{white-space:normal;overflow-wrap:anywhere}}
 </style>
 </head>
@@ -85,23 +98,36 @@ const safeImage=x=>typeof x==='string'&&/^data:image\/(?:png|jpeg|gif|webp|avif)
 const displayImage=x=>safeImage(x)?esc(x):'';
 function showView(id){$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===id));window.scrollTo({top:0,behavior:'smooth'})}
 function handleAndroidBack(){let openModal=[...$$('.overlay.open')].pop();if(openModal){openModal.classList.remove('open');return true}if($('#detail').classList.contains('active')){showView('recipes');return true}return true}
-let storageLocked=false, corruptRaw=null;
+let storageLocked=false, corruptRaw=null, loadedRecipesRaw=null;
 for(const type of ['click','input','change','keydown','submit'])document.addEventListener(type,e=>{if(storageLocked&&!e.target.closest?.('#storageError')){e.preventDefault();e.stopImmediatePropagation()}},true);
-function lockStorage(message,raw=null){
+function lockStorage(message,raw=null,working=null){
  storageLocked=true;corruptRaw=raw;
  let panel=$('#storageError');if(!panel){panel=document.createElement('div');panel.id='storageError';panel.setAttribute('role','alert');panel.style.cssText='position:fixed;inset:0;z-index:99999;background:#fff;padding:2rem;overflow:auto;color:#222';document.body.appendChild(panel)}
  panel.textContent=message+' Bearbeiten und Speichern sind gesperrt. Bitte Daten sichern und Unterstützung kontaktieren.';
- if(raw!==null){let button=document.createElement('button');button.id='corruptDownload';button.className='btn';button.textContent='Originaldaten herunterladen';button.onclick=()=>{try{let url=URL.createObjectURL(new Blob([corruptRaw],{type:'application/octet-stream'})),a=document.createElement('a');a.href=url;a.download='kochfreude-originaldaten.txt';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){panel.append(' Download fehlgeschlagen; bitte Unterstützung kontaktieren.')}};panel.appendChild(button)}
+ if(raw!==null){let button=document.createElement('button');button.id='corruptDownload';button.className='btn';button.textContent='Originaldaten herunterladen';button.onclick=()=>{try{let url=URL.createObjectURL(new Blob([corruptRaw],{type:'application/octet-stream'})),a=document.createElement('a');a.href=url;a.download='kochfreude-originaldaten.txt';panel.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){panel.append(' Download fehlgeschlagen; bitte Unterstützung kontaktieren.')}};panel.appendChild(button)}
+ if(working!==null){let button=document.createElement('button');button.id='workingDownload';button.className='btn secondary';button.textContent='Ungesicherten Arbeitsstand herunterladen';button.onclick=()=>{try{let url=URL.createObjectURL(new Blob([working],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='kochfreude-arbeitsstand.json';panel.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){panel.append(' Download fehlgeschlagen; bitte Unterstützung kontaktieren.')}};panel.appendChild(button)}
 }
 function ensureWritable(){
  if(storageLocked)throw Error('Speichern gesperrt: Rezeptdaten prüfen.');
- let raw;try{raw=localStorage.getItem('kochfreude-recipes')}catch(e){lockStorage('Der lokale Speicher ist nicht verfügbar.');throw e}
- if(raw!==null){try{if(!Array.isArray(JSON.parse(raw)))throw Error('not array')}catch(e){lockStorage('Die gespeicherten Rezeptdaten sind beschädigt.',raw);throw Error('Rezeptdaten beschädigt.')}}
+ let raw;try{raw=localStorage.getItem('kochfreude-recipes')}catch(e){lockStorage('Der lokale Speicher ist nicht verfügbar.',null,JSON.stringify(recipes));throw e}
+ if(raw!==null){try{validateStoredRecipes(raw)}catch(e){lockStorage('Die gespeicherten Rezeptdaten sind beschädigt.',raw,JSON.stringify(recipes));throw Error('Rezeptdaten beschädigt.')}}
+ if(raw!==loadedRecipesRaw){lockStorage('Die Rezepte wurden in einer anderen Instanz geändert. Bitte beide Stände sichern und vergleichen.',raw,JSON.stringify(recipes));throw Error('Speicherkonflikt: Rezepte wurden anderswo geändert.');}
 }
-function saveLocal(){ensureWritable();try{localStorage.setItem('kochfreude-recipes',JSON.stringify(recipes))}catch(e){lockStorage('Speichern fehlgeschlagen (Speicher gesperrt oder voll).');throw e}}
+function validateStoredRecipes(raw){let saved=JSON.parse(raw);validateBackup({format:'loeffelweisheit-backup',version:1,recipes:saved,settings:{}});return saved;}
+function writeRecipes(value,retryAfterFailure=false){
+ ensureWritable();
+ try{localStorage.setItem('kochfreude-recipes',value);loadedRecipesRaw=value}
+ catch(e){
+  let current=null,unchanged=false;try{current=localStorage.getItem('kochfreude-recipes');unchanged=current===loadedRecipesRaw}catch(_){}
+  if(!unchanged){lockStorage('Der Speicherzustand ist ungewiss und wurde nicht vollständig zurückgesetzt. Bitte Daten sichern und Unterstützung kontaktieren.',current,value);throw Error('Speicherzustand ungewiss; nicht vollständig zurückgesetzt.');}
+  if(!retryAfterFailure)lockStorage('Speichern fehlgeschlagen (Speicher gesperrt oder voll). Ihre Änderungen können unten heruntergeladen werden.',current,value);
+  throw Error('Speichern fehlgeschlagen; die gespeicherten Daten wurden nicht verändert.');
+ }
+}
+function saveLocal(){writeRecipes(JSON.stringify(recipes))}
 function loadLocal(){
  storageLocked=false;corruptRaw=null;$('#storageError')?.remove();
- try{let raw=localStorage.getItem('kochfreude-recipes');if(raw!==null){let saved;try{saved=JSON.parse(raw);if(!Array.isArray(saved))throw Error('not array')}catch(e){lockStorage('Die gespeicherten Rezeptdaten sind beschädigt.',raw);recipes=[];return}recipes=saved}}
+ try{let raw=localStorage.getItem('kochfreude-recipes');if(raw!==null){let saved;try{saved=validateStoredRecipes(raw)}catch(e){lockStorage('Die gespeicherten Rezeptdaten sind beschädigt.',raw);recipes=[];return}recipes=saved}loadedRecipesRaw=raw}
  catch(e){lockStorage('Der lokale Speicher ist nicht verfügbar.');recipes=[];return}
  try{let settings=JSON.parse(localStorage.getItem('loeffelweisheit-settings'));if(settings)timerSettings=Object.assign(timerSettings,settings)}catch(e){}
 }
@@ -126,19 +152,16 @@ function restoreBackup(data,mode){
  if(!['merge','replace'].includes(mode))throw Error('Bitte Ergänzen oder Ersetzen auswählen.');
  let seen=new Set(recipes.map(r=>JSON.stringify(r)));
  let next=mode==='replace'?data.recipes:recipes.concat(data.recipes.filter(r=>{let key=JSON.stringify(r);if(seen.has(key))return false;seen.add(key);return true}));
- let value=JSON.stringify(next), key='kochfreude-recipes';
- let previous=localStorage.getItem(key);
+ let value=JSON.stringify(next);
  let oldRecipes=recipes, oldSelected=selectedRecipeIndex, oldIngredients=baseIngredients, oldSteps=recipeSteps, oldServings=originalServings, oldImages=extraImages, oldView=$('.view.active')?.id;
  try{
   recipes=next.map(r=>({...r}));selectedRecipeIndex=0;
   renderRecipes($('#search').value);if(recipes.length)loadSelectedRecipe();else{selectedRecipeIndex=-1;baseIngredients=[];recipeSteps=[];extraImages=[];originalServings=4;['#detailName','#detailDescription','#detailMeta','#ingredients','#steps','#stepImages'].forEach(s=>$(s).textContent='');if($('#detail').classList.contains('active'))showView('recipes');}
-  localStorage.setItem(key,value);
+  writeRecipes(value,true);
  }catch(e){
   recipes=oldRecipes;selectedRecipeIndex=oldSelected;baseIngredients=oldIngredients;recipeSteps=oldSteps;originalServings=oldServings;extraImages=oldImages;
-  let rollbackFailed=false;
-  try{if(localStorage.getItem(key)!==previous){if(previous===null)localStorage.removeItem(key);else localStorage.setItem(key,previous);if(localStorage.getItem(key)!==previous)rollbackFailed=true}}catch(_){rollbackFailed=true}
   try{renderRecipes($('#search').value);if(recipes.length&&selectedRecipeIndex>=0)loadSelectedRecipe();if(oldView&&$('.view.active')?.id!==oldView)showView(oldView)}catch(_){}
-  throw Error(rollbackFailed?'Wiederherstellung fehlgeschlagen; die Daten konnten nicht vollständig zurückgesetzt werden. Bitte eine Sicherung wiederherstellen.':'Wiederherstellung fehlgeschlagen. Die bisherigen Daten wurden wiederhergestellt.');
+  throw Error('Wiederherstellung fehlgeschlagen. '+e.message);
  }
 }
 $('#backupExport').onclick=()=>{try{let blob=new Blob([JSON.stringify(makeBackup(),null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='loeffelweisheit-sicherung-'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#backupStatus').textContent='Die Sicherungsdatei wird heruntergeladen. Bitte sicher aufbewahren.'}catch(e){$('#backupStatus').textContent='Die Sicherung konnte nicht erstellt werden.'}};
@@ -203,7 +226,17 @@ let pendingExtraImages=[];let pendingTitleImage='';
 function openEditor(mode){photoImportRun++;$('#photoImportSkip').hidden=true;$('#saveEditor').disabled=false;$('#photoImportStatus').hidden=true;$('#photoImportRaw').value=mode==='edit'?(recipes[selectedRecipeIndex].importRaw||''):'';$('#photoImportRawField').hidden=!$('#photoImportRaw').value;$('#editorTitle').textContent=mode==='edit'?'Rezept bearbeiten':'Rezept hinzufügen';$('#formName').value=mode==='edit'?$('#detailName').textContent:'';$('#formServings').value=mode==='edit'?originalServings:4;$('#formDuration').value=mode==='edit'?(recipes[selectedRecipeIndex].duration||''):'';$('#formDescription').value=mode==='edit'?(recipes[selectedRecipeIndex].description||''):'';$('#formTag').value=mode==='edit'?(recipes[selectedRecipeIndex].tag||''):'';$('#formTitleEmoji').value=mode==='edit'?(recipes[selectedRecipeIndex].icon||'🍲'):'🍲';$('#formSource').value=mode==='edit'?(recipes[selectedRecipeIndex].source||''):'';$('#formIngredients').value=mode==='edit'?baseIngredients.map(x=>x[1]+' '+x[0]).join('\n'):'';setEditorSteps(mode==='edit'?recipeSteps:[]);$('#formTitleImage').value='';$('#formExtraImages').value='';pendingExtraImages=mode==='edit'?[...extraImages]:[];pendingTitleImage=mode==='edit'?(recipes[selectedRecipeIndex].titleImage||''):'';$('#deleteFromEditor').style.display=mode==='edit'?'inline-block':'none';$('#imagePreviewRow').innerHTML='';$('#editorModal').classList.add('open');prepareTextAreas();renderEditImages();$('#formName').focus();}
 function closeImportMenu(){$('#quickAddMenu').classList.remove('open')}
 let ocrState={image:'',raw:'',kind:'photo',sourceUrl:'',lines:[],roles:[],regions:{title:null,ingredient:null,step:null},stage:'title',selected:[]};
-function classifyRecipeText(raw){let lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);let lower=lines.map(x=>x.toLowerCase());let headingRx=/^(zutaten|ingredienzen|du brauchst|zubereitung|anleitung|so geht|zubereitungsschritte)\s*:??$/i;let ingIndex=lower.findIndex(x=>/^(zutaten|ingredienzen|du brauchst)\s*:??$/.test(x)||x.includes('zutaten'));let stepIndex=lower.findIndex(x=>/^(zubereitung|anleitung|so geht|zubereitungsschritte)\s*:??$/.test(x)||x.includes('zubereitung'));let title=lines[0]||'';if(ingIndex>0)title=lines.slice(0,ingIndex).find(x=>x.length>2)||title;let ingredientLines=[];let stepLines=[];let stepSourceLines=[];let unknown=[];if(ingIndex>=0){let end=stepIndex>ingIndex?stepIndex:lines.length;ingredientLines=lines.slice(ingIndex+1,end)}if(stepIndex>=0)stepLines=lines.slice(stepIndex+1);if(ingIndex<0&&stepIndex<0){let ingredientRx=/^(?:[-•*]\s*)?(?:\d+(?:[,.]\d+)?|eine?r?|ein|½|¼)\s*(?:g|kg|ml|l|el|tl|prise|bund|dose|packung|stück|stk\.?|päckchen)?\b/i;ingredientLines=lines.filter(x=>ingredientRx.test(x));stepLines=lines.filter(x=>x!==title&&!ingredientLines.includes(x)&&/\b(geben|mischen|rühren|kochen|backen|braten|schneiden|würzen|stellen|lassen|dazugeben|hinzufügen|verrühren|abkühlen)\b/i.test(x));}stepSourceLines=[...stepLines];stepLines=rebuildPreparationSteps(stepLines.map((text,index)=>({text,index,top:index,height:1})));unknown=lines.filter(x=>x!==title&&!ingredientLines.includes(x)&&!stepSourceLines.includes(x)&&!stepLines.includes(x)&&!headingRx.test(x)&&!/^\d+\s*(minuten?|min\.?|stunden?|std\.?)$/i.test(x));return{title,ingredients:ingredientLines.join('\n'),steps:stepLines.join('\n'),raw:unknown.join('\n'),uncertain:!title||ingredientLines.length===0||stepLines.length===0};}
+// Exclude recognized note lines, without discarding later preparation steps.
+function isRecipeNote(text){return /^\s*(?:(?:[-•*]|\d+\s*[.)-])\s*)?(?:(?:tipp(?:s)?|hinweis(?:e)?|anmerkung(?:en)?|notiz(?:en)?|variation(?:en)?|nährwerte?|serviervorschlag)\s*[:：]|(?:tipp(?:s)?|hinweis(?:e)?|notiz(?:en)?)\s*$)/i.test(String(text||''));}
+function withoutRecipeNoteLines(lines){return lines.filter(x=>!isRecipeNote(typeof x==='string'?x:x.text));}
+// Only a complete, unique 1..N numbering with no unnumbered lines is safe to reorder.
+function canSortNumberedSteps(items){
+ const numbers=items.map(x=>String(x.text||x).trim().match(/^(\d+)\s*[.)-]\s*\S/));
+ if(numbers.length<2||numbers.some(x=>!x))return false;
+ const sorted=numbers.map(x=>Number(x[1])).sort((a,b)=>a-b);
+ return sorted.every((n,i)=>n===i+1);
+}
+function classifyRecipeText(raw){let lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);let lower=lines.map(x=>x.toLowerCase());let headingRx=/^(zutaten|ingredienzen|du brauchst|zubereitung|anleitung|so geht|zubereitungsschritte)\s*:??$/i;let ingIndex=lower.findIndex(x=>/^(zutaten|ingredienzen|du brauchst)\s*:??$/.test(x)||x.includes('zutaten'));let stepIndex=lower.findIndex(x=>/^(zubereitung|anleitung|so geht|zubereitungsschritte)\s*:??$/.test(x)||x.includes('zubereitung'));let title=lines[0]||'';if(ingIndex>0)title=lines.slice(0,ingIndex).find(x=>x.length>2)||title;let ingredientLines=[];let stepLines=[];let stepSourceLines=[];let unknown=[];if(ingIndex>=0){let end=stepIndex>ingIndex?stepIndex:lines.length;ingredientLines=lines.slice(ingIndex+1,end)}if(stepIndex>=0)stepLines=lines.slice(stepIndex+1);if(ingIndex<0&&stepIndex<0){let ingredientRx=/^(?:[-•*]\s*)?(?:\d+(?:[,.]\d+)?|eine?r?|ein|½|¼)\s*(?:g|kg|ml|l|el|tl|prise|bund|dose|packung|stück|stk\.?|päckchen)?\b/i;ingredientLines=lines.filter(x=>ingredientRx.test(x));stepLines=lines.filter(x=>x!==title&&!ingredientLines.includes(x)&&/\b(geben|mischen|rühren|kochen|backen|braten|schneiden|würzen|stellen|lassen|dazugeben|hinzufügen|verrühren|abkühlen)\b/i.test(x));}let canSort=canSortNumberedSteps(stepLines);stepLines=withoutRecipeNoteLines(stepLines);stepSourceLines=[...stepLines];stepLines=rebuildPreparationSteps(stepLines.map((text,index)=>({text,index,top:index,height:1})),canSort);unknown=lines.filter(x=>x!==title&&!ingredientLines.includes(x)&&!stepSourceLines.includes(x)&&!stepLines.includes(x)&&!headingRx.test(x)&&!/^\d+\s*(minuten?|min\.?|stunden?|std\.?)$/i.test(x));return{title,ingredients:ingredientLines.join('\n'),steps:stepLines.join('\n'),raw:unknown.join('\n'),uncertain:!title||ingredientLines.length===0||stepLines.length===0};}
 // Use section headings and their boxes only when they define an unambiguous layout.
 function classifyRecipeLayout(raw, input){
  const fallback=classifyRecipeText(raw);
@@ -233,13 +266,13 @@ function classifyRecipeLayout(raw, input){
   }
   groups[role].push(line);
  }
- return {...fallback,ingredients:groups.ingredient.map(x=>x.text.trim()).join('\n'),steps:rebuildPreparationSteps(groups.step).join('\n')};
+ return {...fallback,ingredients:groups.ingredient.map(x=>x.text.trim()).join('\n'),steps:rebuildPreparationSteps(withoutRecipeNoteLines(groups.step),canSortNumberedSteps(groups.step)).join('\n')};
 }
 function parseIsoMinutes(value){let m=String(value||'').match(/PT(?:(\d+)H)?(?:(\d+)M)?/i);return m?(Number(m[1]||0)*60+Number(m[2]||0))||'':'';}
 function roleForLine(text,index,lines){let clean=String(text||'').replace(/^\s*\d+\s*[.)-]\s*/,'');if(index===0)return'title';if(/^(zutaten|ingredienzen|du brauchst|zubereitung|anleitung|so geht)\s*:??$/i.test(clean))return'unknown';if(/^(?:[-•*]\s*)?(?:\d+(?:[,.]\d+)?|eine?r?|ein|½|¼)\s*(?:g|kg|ml|l|el|tl|prise|bund|dose|packung|stück|stk\.?|päckchen)?\b/i.test(clean))return'ingredient';if(/\b(geben|mischen|rühren|kochen|backen|braten|schneiden|würzen|stellen|lassen|dazugeben|hinzufügen|verrühren|abkühlen)\b/i.test(clean))return'step';return'unknown';}
 function computeOcrRegion(role){let items=ocrState.lines.filter((x,i)=>ocrState.roles[i]===role&&x.width&&x.height);if(!items.length)return null;let w=items[0].imageWidth||1,h=items[0].imageHeight||1;let left=Math.min(...items.map(x=>x.left)),top=Math.min(...items.map(x=>x.top)),right=Math.max(...items.map(x=>x.left+x.width)),bottom=Math.max(...items.map(x=>x.top+x.height));return{left,top,width:right-left,height:bottom-top,imageWidth:w,imageHeight:h};}
 function prepareOcrLines(lines,width=1,height=1){ocrState.lines=(lines||[]).map((x,i)=>({text:String(x.text||x).trim(),left:Number(x.left||0),top:Number(x.top||0),width:Number(x.width||0),height:Number(x.height||0),imageWidth:Number(x.imageWidth||width),imageHeight:Number(x.imageHeight||height)})).filter(x=>x.text);ocrState.roles=ocrState.lines.map((x,i)=>roleForLine(x.text,i,ocrState.lines));ocrState.regions={title:computeOcrRegion('title'),ingredient:computeOcrRegion('ingredient'),step:computeOcrRegion('step')};}
-function rebuildPreparationSteps(items){let rows=items.map((x,index)=>({text:String(x.text||x).replace(/^\s*(?:[-•*]|\d+\s*[.)-])\s*/,'').trim(),index,top:Number(x.top||0),height:Number(x.height||0),number:(String(x.text||x).match(/^\s*(\d+)\s*[.)-]/)||[])[1]})).filter(x=>x.text);let numbered=rows.some(x=>x.number);rows.sort((a,b)=>a.top!==b.top?a.top-b.top:a.index-b.index);let grouped=[];rows.forEach(row=>{let original=String(items[row.index]?.text||'');let isNumbered=/^\s*\d+\s*[.)-]/.test(original);let previous=grouped[grouped.length-1];let continuation=!isNumbered&&numbered&&previous&&row.top>0&&previous.top>0&&row.top-(previous.top+previous.height)<Math.max(14,previous.height*1.8);if(continuation)previous.text+=' '+row.text;else grouped.push({text:row.text,top:row.top,height:row.height,number:row.number});});if(grouped.some(x=>x.number))grouped.sort((a,b)=>a.number&&b.number?Number(a.number)-Number(b.number):a.number?-1:b.number?1:a.top-b.top);return grouped.map(x=>x.text.trim()).filter(Boolean);}
+function rebuildPreparationSteps(items,allowSort=canSortNumberedSteps(items)){let rows=items.map((x,index)=>({text:String(x.text||x).replace(/^\s*(?:[-•*]|\d+\s*[.)-])\s*/,'').trim(),index,top:Number(x.top||0),height:Number(x.height||0),number:(String(x.text||x).match(/^\s*(\d+)\s*[.)-]/)||[])[1]})).filter(x=>x.text);let numbered=rows.some(x=>x.number);rows.sort((a,b)=>a.top!==b.top?a.top-b.top:a.index-b.index);let grouped=[];rows.forEach(row=>{let original=String(items[row.index]?.text||'');let isNumbered=/^\s*\d+\s*[.)-]/.test(original);let previous=grouped[grouped.length-1];let continuation=!isNumbered&&numbered&&previous&&row.top>0&&previous.top>0&&row.top-(previous.top+previous.height)<Math.max(14,previous.height*1.8);if(continuation)previous.text+=' '+row.text;else grouped.push({text:row.text,top:row.top,height:row.height,number:row.number});});if(allowSort)grouped.sort((a,b)=>Number(a.number)-Number(b.number));return grouped.map(x=>x.text.trim()).filter(Boolean);}
 function normalizeIngredientLines(value){let quantity='(?:\\d+(?:[,.]\\d+)?|ein|eine|einer|einem|einen|½|¼|⅓|⅔)';let unit='(?:g|kg|mg|ml|l|cl|dl|el|tl|prise|bund|dose|packung|päckchen|stück|stk\\.?)';let itemStart=new RegExp('\\s+(?=(?:'+quantity+')\\s+(?:(?:'+unit+')\\s+)?[A-Za-zÄÖÜäöü])','i');let raw=String(value||'').replace(/\b(zutaten|ingredienzen|du brauchst)\s*:?/gi,'').replace(/\s*\|\s*/g,'\n').split(/\r?\n|\s*;\s*|\s+(?=[•*-]\s*)/).flatMap(x=>x.split(itemStart));return raw.map(x=>x.replace(/^\s*(?:[-•*]|\d+\s*[.)-])\s*/,'').replace(/\s+/g,' ').replace(/[,:;]+$/,'').trim()).filter(x=>x&&!/^(zutaten|ingredienzen|du brauchst)\s*:??$/i.test(x));}
 function normalizeStepLines(value){let parts=String(value||'').split(/\r?\n/).flatMap(x=>x.split(/(?=\s*\d+\s*[.)-]\s+)/)).map(x=>({raw:x,text:x.replace(/^\s*(?:[-•*]|\d+\s*[.)-])\s*/,'').replace(/\s+/g,' ').trim(),numbered:/^\s*(?:[-•*]|\d+\s*[.)-])\s+/.test(x)})).filter(x=>x.text);let hasMarkers=parts.some(x=>x.numbered),result=[];parts.forEach(part=>{let previous=result[result.length-1];if(hasMarkers&&!part.numbered&&previous)result[result.length-1]=previous+' '+part.text;else result.push(part.text)});return result;}
 function syncOcrFields(){let title=ocrState.lines.filter((x,i)=>ocrState.roles[i]==='title').map(x=>x.text).join(' ');let ingredients=ocrState.lines.filter((x,i)=>ocrState.roles[i]==='ingredient').map(x=>x.text).join('\n');let stepItems=ocrState.lines.filter((x,i)=>ocrState.roles[i]==='step');let steps=rebuildPreparationSteps(stepItems).join('\n');let raw=ocrState.lines.filter((x,i)=>ocrState.roles[i]==='unknown').map(x=>x.text).join('\n');if(title)$('#ocrTitle').value=title;$('#ocrIngredients').value=ingredients;$('#ocrSteps').value=steps;$('#ocrRaw').value=raw;}
@@ -271,14 +304,20 @@ async function readPdfText(file,onPage=()=>{}){
  try{const doc=await task.promise,pages=[];for(let i=1;i<=doc.numPages;i++){const page=await doc.getPage(i),content=await page.getTextContent();let text='';for(const item of content.items){if(typeof item.str!=='string')continue;text+=item.str+(item.hasEOL?'\n':' ')}pages.push({page:i,text:text.replace(/[ \t]+\n/g,'\n').trim()});onPage(pages.slice());}return pages;}finally{await task.destroy();}
 }
 // Join numbered paragraphs across line and page breaks without inventing content.
+// Exclude only known non-step lines; unknown continuations prevent sorting.
+function pdfSortableStepLines(lines){
+ return withoutRecipeNoteLines(lines.filter(x=>!/^rezept online ansehen$/i.test(String(x).trim())));
+}
 function classifyPdfRecipe(raw){
  const parsed=classifyRecipeText(raw),lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
  const start=lines.findIndex(x=>/^zutaten\b/i.test(x)),end=lines.findIndex((x,i)=>i>start&&/^zubereitung\s*:?$/i.test(x));
  if(start<0||end<0)return parsed;
  parsed.ingredients=lines.slice(start+1,end).filter(x=>!/^f[üu]r (den|die|das)\b/i.test(x)).join('\n');
- const after=lines.slice(end+1),steps=[];let current='';
- for(const line of after){if(/^rezept online ansehen$/i.test(line))break;const marker=line.match(/^\d+\s*[.)]\s*(.*)$/);if(marker){if(current)steps.push(current);current=marker[1];}else if(current)current=current.replace(/-$/,'')+(current.endsWith('-')?'':' ')+line;}
- if(current)steps.push(current);if(steps.length)parsed.steps=steps.join('\n');
+ const after=lines.slice(end+1),steps=[];let current='',numberedParagraph=false;
+ // Only numbered paragraphs imply that following unmarked lines are wrapped text.
+ for(const line of after){if(/^rezept online ansehen$/i.test(line)||isRecipeNote(line)){if(current)steps.push(current);current='';numberedParagraph=false;continue;}const marker=line.match(/^\d+\s*[.)-]\s*(.*)$/);if(marker){if(current)steps.push(current);current=marker[1];numberedParagraph=true;}else if(current&&numberedParagraph&&!/^[-•*]\s+/.test(line))current=current.replace(/-$/,'')+(current.endsWith('-')?'':' ')+line;else{if(current)steps.push(current);current=line.replace(/^[-•*]\s+/,'');numberedParagraph=false;}}
+ const sortable=pdfSortableStepLines(after);
+ if(current)steps.push(current);if(steps.length)parsed.steps=canSortNumberedSteps(sortable)?rebuildPreparationSteps(sortable).join('\n'):steps.join('\n');
  return parsed;
 }
 // Photo imports stay in the editor even when OCR or the model fails.
@@ -289,7 +328,8 @@ openOcrReview=async function(file,kind){
  const run=++photoImportRun, status=$('#photoImportStatus'), save=$('#saveEditor'), initialStepRevision=editorStepRevision, isPdf=kind==='pdf';
  const note=isPdf?' Das Original-PDF wird nicht gespeichert.':'';
  const active=()=>run===photoImportRun&&$('#editorModal').classList.contains('open');
- const progress=message=>{if(active()){status.hidden=false;status.textContent=message+note;}};
+ let noteWarning='';
+ const progress=message=>{if(active()){status.hidden=false;status.textContent=message+noteWarning+note;}};
  const put=(selector,value)=>{if(active()&&!edited.has(selector.slice(1))&&!$(selector).value&&value)$(selector).value=value;};
  let listener=null,pdfListener=null,rawEdited=false;
  const rawField=$('#photoImportRaw'),onRawEdit=()=>{rawEdited=true};rawField.addEventListener('input',onRawEdit);
@@ -331,7 +371,12 @@ openOcrReview=async function(file,kind){
   const raw=String((isPdf&&pages.length?pageText:result?.text)||lines.map(x=>typeof x==='string'?x:x.text||'').join('\n'));
   ocrState.raw=raw;if(!rawEdited)rawField.value=raw;$('#photoImportRawField').hidden=!rawField.value;
   if(!raw.trim())throw Error('Kein Text erkannt');
+  if(raw.split(/\r?\n/).some(isRecipeNote))noteWarning=' Hinweis: Mehrzeilige Notizen können uneindeutig sein. Bitte Zubereitung und Rohtext prüfen.';
   const parsed=isPdf?classifyPdfRecipe(raw):classifyRecipeLayout(raw,lines);
+  const sourceLines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean), section=sourceLines.findIndex(x=>/^(zubereitung|anleitung|so geht|zubereitungsschritte)\s*:?$/i.test(x));
+  const stepSource=section<0?[]:sourceLines.slice(section+1);
+  const hasNumberedSource=stepSource.some(x=>/^\d+\s*[.)-]/.test(x));
+  if(hasNumberedSource&&!canSortNumberedSteps(isPdf?pdfSortableStepLines(stepSource):stepSource))noteWarning+=' Hinweis: Uneindeutige Schrittnummerierung; Quellreihenfolge und Rohtext bitte prüfen.';
   if(isPdf)put('#formSource',file.name);
   put('#formName',parsed.title);put('#formIngredients',parsed.ingredients);const mayApplySteps=editorStepRevision===initialStepRevision;if(mayApplySteps && !$('#formSteps').value)setEditorSteps(parsed.steps?parsed.steps.split('\n'):[]);const suggestedStepRevision=editorStepRevision;prepareTextAreas();
   const missingPdfPages=isPdf&&pages.some(p=>!String(p.text||((p.lines||[]).map(x=>typeof x==='string'?x:x.text||'').join(''))).trim());
@@ -359,7 +404,7 @@ openOcrReview=async function(file,kind){
   // Treat ingredient copies or repeated steps as an invalid preparation, but
   // keep independently useful ingredient results and any user edits.
   const ingredientValue=normalizeIngredientLines(data.ingredients.filter(x=>typeof x==='string').join('\n')).join('\n');
-  const stepValues=normalizeStepLines(data.steps.filter(x=>typeof x==='string').join('\n'));
+  const stepValues=normalizeStepLines(withoutRecipeNoteLines(data.steps.filter(x=>typeof x==='string').flatMap(x=>x.split(/\r?\n/))).join('\n'));
   const key=x=>x.toLocaleLowerCase('de').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
   const ingredientKeys=new Set(normalizeIngredientLines(ingredientValue).map(key).filter(Boolean));
   const stepKeys=stepValues.map(key).filter(Boolean);
@@ -372,8 +417,8 @@ openOcrReview=async function(file,kind){
   if(unsupported)throw Error('KI-Antwort enthält nicht im OCR-Text belegte Angaben');
   const invalidSteps=!stepKeys.length||stepKeys.some(x=>ingredientKeys.has(x))||new Set(stepKeys).size!==stepKeys.length;
   for(const [selector,oldValue,newValue] of [['#formName',parsed.title,data.title],['#formIngredients',parsed.ingredients,ingredientValue]])if(!edited.has(selector.slice(1))&&$(selector).value===oldValue)$(selector).value=newValue;
-  if(mayApplySteps && editorStepRevision===suggestedStepRevision && !invalidSteps && $('#formSteps').value===formatEditorSteps(parsed.steps?parsed.steps.split('\n'):[]))setEditorSteps(stepValues);
-  prepareTextAreas();progress(invalidSteps?'KI-Zubereitung enthält Zutaten oder doppelte Schritte und wurde nicht übernommen. Bitte Zubereitung anhand von Vorlage und Rohtext prüfen und ergänzen.':'KI-Vorschlag erstellt. Bitte alle Angaben mit der Vorlage und dem Rohtext vergleichen und ergänzen.');
+  if(mayApplySteps && !hasNumberedSource && editorStepRevision===suggestedStepRevision && !invalidSteps && $('#formSteps').value===formatEditorSteps(parsed.steps?parsed.steps.split('\n'):[]))setEditorSteps(stepValues);
+  prepareTextAreas();progress((invalidSteps?'KI-Zubereitung enthält Zutaten oder doppelte Schritte und wurde nicht übernommen. ':'KI-Vorschlag erstellt. ')+'Warnung: Die Zuordnung von Mengen zu Zutaten ist nicht sicher geprüft und kann falsch sein. Bitte jede Menge und alle Angaben anhand der Vorlage und des Rohtexts prüfen und ergänzen.');
  }catch(e){progress('Import nicht vollständig: '+(e?.message||String(e))+'. Bitte Vorlage und vorhandenen Rohtext prüfen und die fehlenden Angaben manuell ergänzen.');}
  finally{clearTimeout(deadline);detachEdits();removeListeners();if(run===photoImportRun){save.disabled=false;$('#photoImportSkip').hidden=true;}}
 };
@@ -385,7 +430,7 @@ $('#closeOcrReview').onclick=()=>$('#ocrReviewModal').classList.remove('open');$
 async function fileData(file){return new Promise((resolve,reject)=>{if(!file)return resolve('');let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});}
 $('#saveEditor').onclick=async()=>{let name=$('#formName').value.trim();let description=$('#formDescription').value.trim();let importRaw=$('#photoImportRaw').value;let tag=$('#formTag').value.trim()||'Ohne Tag';let source=$('#formSource').value.trim();let duration=Math.max(1,Number($('#formDuration').value)||0);let servings=Math.max(1,Number($('#formServings').value)||4);let icon=$('#formTitleEmoji').value.trim()||'🍲';let ingredients=$('#formIngredients').value.split('\n').map(x=>x.trim()).filter(Boolean).map(parseIngredient);let steps=getEditorSteps().filter(x=>x.trim());if(!name||!ingredients.length||!steps.length){toast('Bitte Name, Zutaten und Zubereitung ausfüllen.');return}let titleFile=$('#formTitleImage').files[0];let newTitle=titleFile?await fileData(titleFile):pendingTitleImage;let added=[];for(let f of [...$('#formExtraImages').files])added.push(await fileData(f));let newExtras=[...pendingExtraImages,...added];let now=new Date().toISOString();if($('#editorTitle').textContent==='Rezept hinzufügen'){recipes.unshift({name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,checkedIngredients:[],activeStep:0,createdAt:now,updatedAt:now});selectedRecipeIndex=0;extraImages=newExtras;renderRecipes($('#search').value)}else{let r=recipes[selectedRecipeIndex];Object.assign(r,{name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,updatedAt:now});$('#detailName').textContent=name;$('#detailDescription').textContent=description;$('#detailMeta').textContent='Erstellt: '+formatDate(r.createdAt)+' · Zuletzt bearbeitet: '+formatDate(r.updatedAt);originalServings=servings;baseIngredients=ingredients;recipeSteps=steps;extraImages=newExtras;$('#servings').value=servings;renderIngredients();renderSteps();renderRecipes($('#search').value)}saveLocal();$('#editorModal').classList.remove('open');toast('Rezept gespeichert.');};
 $('#deleteFromEditor').onclick=()=>{if(!confirm('Rezept wirklich löschen?'))return;if(!confirm('Wirklich endgültig löschen? Dieser Schritt kann nicht rückgängig gemacht werden.'))return;recipes.splice(selectedRecipeIndex,1);saveLocal();$('#editorModal').classList.remove('open');showView('recipes');renderRecipes($('#search').value);toast('Rezept gelöscht.');};
-const APP_VERSION='0.30.0'; const UPDATE_REPO='skymenn12/kochfreude-app';
+const APP_VERSION='0.31.0'; const UPDATE_REPO='skymenn12/kochfreude-app';
 async function checkGitHubUpdate(){let status=$('#updateStatus');status.textContent='Suche nach einer neuen Version …';try{let r=await fetch('https://api.github.com/repos/'+UPDATE_REPO+'/releases/latest',{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)throw new Error('GitHub '+r.status);let release=await r.json();let apk=(release.assets||[]).find(a=>a.name.toLowerCase().endsWith('.apk'));if(!apk){status.textContent='Keine APK im neuesten Release gefunden.';return}if(release.tag_name.replace(/^v/,'')===APP_VERSION){status.textContent='Die App ist aktuell ('+APP_VERSION+').';return}status.innerHTML='Neue Version verfügbar: <b>'+release.tag_name+'</b> <a class="btn secondary" target="_blank" rel="noopener" href="'+apk.browser_download_url+'">APK herunterladen</a>';toast('Neue Löffelweisheit-Version gefunden.');}catch(e){status.textContent='Updateprüfung nicht möglich. Bitte Internetverbindung prüfen.';}}
 $('#closeSettings').onclick=()=>$('#settingsModal').classList.remove('open');$('#doneSettings').onclick=()=>$('#settingsModal').classList.remove('open');$('#checkUpdates').onclick=checkGitHubUpdate;
 if(window.kochfreude){window.kochfreude.getVersion().then(v=>$('#appVersion').textContent=v);window.kochfreude.onUpdateStatus(d=>{if(d.status==='available')toast('Neue Version wird geladen.');if(d.status==='downloaded')toast('Update bereit. Neustart zum Installieren.');});}else{$('#appVersion').textContent=APP_VERSION;}
@@ -398,7 +443,7 @@ function addRequestedRecipeOnce(){
   const stored=localStorage.getItem('kochfreude-recipes');
   if(stored!==null&&!Array.isArray(JSON.parse(stored)))return;
   const updated=window.Famichiki.addFamichiki(recipes);
-  if(updated.length!==recipes.length){localStorage.setItem('kochfreude-recipes',JSON.stringify(updated));recipes=updated;}
+  if(updated.length!==recipes.length){writeRecipes(JSON.stringify(updated));recipes=updated;}
   localStorage.setItem(marker,'1');
  }catch(e){if(!storageLocked)lockStorage('Der lokale Speicher ist nicht verfügbar oder voll.');console.warn('Famichiki konnte nicht automatisch hinzugefügt werden.',e);}
 }

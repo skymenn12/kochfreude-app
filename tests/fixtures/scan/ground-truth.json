@@ -1,0 +1,81 @@
+{
+  "gerade.png": {
+    "columns_in_reading_order": [
+      [
+        "Kartoffelsuppe",
+        "Zutaten",
+        "500 g Kartoffeln",
+        "2 Möhren",
+        "1 Zwiebel",
+        "750 ml Gemüsebrühe",
+        "Zubereitung",
+        "Gemüse würfeln und 20 Minuten kochen."
+      ]
+    ],
+    "text": "Kartoffelsuppe\nZutaten\n500 g Kartoffeln\n2 Möhren\n1 Zwiebel\n750 ml Gemüsebrühe\nZubereitung\nGemüse würfeln und 20 Minuten kochen."
+  },
+  "schraeg.png": {
+    "columns_in_reading_order": [
+      [
+        "Apfelpfannkuchen",
+        "Zutaten",
+        "2 Äpfel",
+        "150 g Mehl",
+        "200 ml Milch",
+        "2 Eier",
+        "Zubereitung",
+        "Teig rühren und Äpfel darin backen."
+      ]
+    ],
+    "text": "Apfelpfannkuchen\nZutaten\n2 Äpfel\n150 g Mehl\n200 ml Milch\n2 Eier\nZubereitung\nTeig rühren und Äpfel darin backen."
+  },
+  "schatten.png": {
+    "columns_in_reading_order": [
+      [
+        "Linsensalat",
+        "Zutaten",
+        "200 g Linsen",
+        "1 rote Paprika",
+        "2 EL Olivenöl",
+        "1 EL Zitronensaft",
+        "Zubereitung",
+        "Linsen kochen und alles vermengen."
+      ]
+    ],
+    "text": "Linsensalat\nZutaten\n200 g Linsen\n1 rote Paprika\n2 EL Olivenöl\n1 EL Zitronensaft\nZubereitung\nLinsen kochen und alles vermengen."
+  },
+  "zweispaltig.png": {
+    "columns_in_reading_order": [
+      [
+        "Kräuterquark",
+        "Zutaten",
+        "250 g Quark",
+        "3 EL Milch",
+        "1 Bund Schnittlauch"
+      ],
+      [
+        "Zubereitung",
+        "Kräuter klein schneiden.",
+        "Alles verrühren.",
+        "Mit Salz abschmecken."
+      ]
+    ],
+    "text": "Kräuterquark\nZutaten\n250 g Quark\n3 EL Milch\n1 Bund Schnittlauch\nZubereitung\nKräuter klein schneiden.\nAlles verrühren.\nMit Salz abschmecken."
+  },
+  "mengen.png": {
+    "columns_in_reading_order": [
+      [
+        "Haferbrei",
+        "Zutaten",
+        "1/2 Liter Milch",
+        "1,5 EL Honig",
+        "100 g Haferflocken",
+        "1 Prise Salz",
+        "2 TL Zimt",
+        "Zubereitung",
+        "Alles 5 Minuten unter Rühren kochen."
+      ]
+    ],
+    "text": "Haferbrei\nZutaten\n1/2 Liter Milch\n1,5 EL Honig\n100 g Haferflocken\n1 Prise Salz\n2 TL Zimt\nZubereitung\nAlles 5 Minuten unter Rühren kochen."
+  }
+}

@@ -3,7 +3,9 @@
   const $ = s => document.querySelector(s);
   const assert = (ok, msg) => { if (!ok) throw Error(msg); };
   const tick = () => new Promise(r => setTimeout(r, 20));
-  localStorage.removeItem('kochfreude-recipes');
+  // Reset through the app so its loaded storage snapshot stays in sync.
+  recipes=[];
+  saveLocal();
   ocrState={image:'',raw:'',kind:'link',sourceUrl:'https://example.test',lines:[],roles:[],regions:{},stage:'title',selected:[]};
   $('#ocrTitle').value='Importtest';
   $('#ocrIngredients').value='1 kg Kartoffeln\n250 ml Milch\n½ TL Salz\n1/4 EL Öl\nSalz nach Geschmack';
