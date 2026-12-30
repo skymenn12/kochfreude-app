@@ -34,6 +34,7 @@
       frame.srcdoc = html.replace(/<head[^>]*>/i, match => match + setup);
       await new Promise((resolve, reject) => { frame.onload = resolve; frame.onerror = reject; document.body.appendChild(frame); });
       const w = frame.contentWindow, d = w.document;
+      await w.storageInitialization;
       assert(d.querySelector('#editBtn') && !d.querySelector('#storageError'), 'Application did not start with the fixture');
       assert(localStorage.getItem(key) === original, 'Startup altered fixture');
       d.querySelector('#editBtn').click();

@@ -47,8 +47,9 @@ async function main() {
       const partition = 'test-' + crypto.randomUUID(); // no persist: prefix: memory only
       win = new BrowserWindow({show:false, webPreferences:{session:session.fromPartition(partition), nodeIntegration:false, contextIsolation:true, sandbox:true}});
       // This test seeds storage before loading the app into its own iframes.
-      const testUrl = name === 'storage-integrity.browser.js' ? new URL('/__test_blank__', url).href : url;
+      const testUrl = ['storage-integrity.browser.js','storage-race.browser.js','single-writer.browser.js','editor-storage-failures.browser.js'].includes(name) ? new URL('/__test_blank__', url).href : url;
       await timeout(win.loadURL(testUrl), 30000, 'page load');
+      if (testUrl === url) await timeout(win.webContents.executeJavaScript('window.storageInitialization'), 30000, 'storage initialization');
       const code = fs.readFileSync(path.join(__dirname, name), 'utf8');
       const result = await timeout(win.webContents.executeJavaScript(`(async () => { return await (${code}\n); })()`), 30000, 'test');
       console.log('PASS ' + name + ': ' + String(result));

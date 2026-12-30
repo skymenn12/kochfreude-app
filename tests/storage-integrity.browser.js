@@ -8,7 +8,7 @@
   const failures = [], frames = [];
   const frame = () => new Promise((resolve, reject) => {
     const f = document.createElement('iframe'); frames.push(f);
-    f.onload = () => resolve(f.contentWindow);
+    f.onload = async () => { try { await f.contentWindow.storageInitialization; resolve(f.contentWindow); } catch (e) { reject(e); } };
     f.onerror = () => reject(Error('Application iframe failed to load'));
     f.src = '/src/index.html'; document.body.appendChild(f);
   });

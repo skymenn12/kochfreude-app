@@ -51,6 +51,18 @@
   await openOcrReview(file, 'photo');
   assert(status().includes('unvollständig') && !status().includes('Vorschlag erstellt'), 'incomplete output must be reported as failure');
   assert($('#photoImportRaw').value===raw, 'incomplete output must preserve raw text');
+  const realRaw='Kartoffelsuppe\nZutaten\n500 g Kartoffeln\n2 Möhren\n1 Zwiebel\n750 ml Gemüsebrühe\nZubereitung\nGemüse würfeln und 20 Minuten kochen.';
+  window.Capacitor.Plugins={Ocr:{recognize:async()=>({text:realRaw})},LocalLlm:{analyzeRecipe:async()=>({text:JSON.stringify({title:'Kartoffelsuppe',ingredients:['500 g Kartoffeln','2 Möhren','1 Zwiebel','750 ml Gemüsebrühe'],steps:['Gemüse würfeln und 20 Minuten kochen.','Zutaten: 500 g Kartoffeln, 2 Möhren, 1 Zwiebel, 750 ml Gemüsebrühe']})})}};
+  await openOcrReview(file,'photo');
+  assert(!$('#formSteps').value.includes('Zutaten:'),'a combined ingredient list must not be accepted as a preparation step');
+  assert($('#formSteps').value.includes('Gemüse würfeln') && status().includes('nicht übernommen'),'rejecting a bad AI step must retain OCR preparation and report it');
+  const validRaw='Teig\nZutaten Zubereitung\n200 g Mehl\n2 Eier\n200 g Mehl und 2 Eier verrühren';
+  window.Capacitor.Plugins={Ocr:{recognize:async()=>({text:validRaw})},LocalLlm:{analyzeRecipe:async()=>({text:JSON.stringify({title:'Teig',ingredients:['200 g Mehl','2 Eier'],steps:['200 g Mehl und 2 Eier verrühren']})})}};
+  await openOcrReview(file,'photo');
+  assert($('#formSteps').value.includes('200 g Mehl und 2 Eier verrühren'),'actionable multi-ingredient step must survive ambiguous OCR');
+  window.Capacitor.Plugins.LocalLlm={analyzeRecipe:async()=>({text:JSON.stringify({title:'Teig',ingredients:['200 g Mehl','2 Eier'],steps:['200 g Mehl und 2 Eier']})})};
+  await openOcrReview(file,'photo');
+  assert(!$('#formSteps').value && status().includes('nicht übernommen'),'unlabelled bare ingredient list must be rejected');
   const mixedRaw = 'Gratin\nZutaten Zubereitung\n1 kg Kartoffeln\n250 ml Milch\nKartoffeln schälen und backen.';
   window.Capacitor.Plugins.Ocr={recognize:async()=>({text:mixedRaw})};
   window.Capacitor.Plugins.LocalLlm={analyzeRecipe:async()=>({text:JSON.stringify({title:'Gratin',ingredients:['1 kg Kartoffeln','250 ml Milch'],steps:['1 kg Kartoffeln','250 ml Milch']})})};
@@ -65,6 +77,28 @@
   window.Capacitor.Plugins.LocalLlm=undefined;
   await openOcrReview(file,'photo');
   assert(!$('#formSteps').value && $('#photoImportRaw').value===mixedRaw, 'ambiguous two-column OCR without AI must not copy ingredients into steps');
+  // Stopping before FileReader finishes must not enable saving without the image.
+  const originalFileData=fileData;let finishFileRead,resolveAfterPhoto;
+  try{
+    fileData=()=>new Promise(resolve=>{finishFileRead=resolve});
+    window.Capacitor.Plugins={Ocr:{recognize:async()=>({text:raw})},LocalLlm:{analyzeRecipe:()=>new Promise(resolve=>{resolveAfterPhoto=resolve})}};
+    const pendingPhoto=openOcrReview(file,'photo');
+    await wait(()=>!!finishFileRead);
+    assert($('#saveEditor').disabled,'saving must remain blocked while the photo is being read');
+    $('#photoImportSkip').onclick();
+    assert($('#saveEditor').disabled,'early stop must not allow saving before the photo is retained');
+    finishFileRead('data:image/jpeg;base64,aW1hZ2U=');
+    await wait(()=>!!resolveAfterPhoto);
+    assert(pendingExtraImages.length===1,'photo must be retained before manual continuation is offered');
+    $('#photoImportSkip').click();
+    assert(!$('#saveEditor').disabled&&pendingExtraImages.length===1,'manual continuation must retain the photo');
+    resolveAfterPhoto({text:JSON.stringify({title:'Suppe',ingredients:['2 Kartoffeln'],steps:['Kartoffeln kochen.']})});await pendingPhoto;
+  }finally{fileData=originalFileData;}
+  try{
+    fileData=async()=>{throw Error('Lesefehler');};
+    await openOcrReview(file,'photo');
+    assert(status().includes('Foto wurde nicht übernommen') && status().includes('Lesefehler'),'failed image read must explicitly warn that the photo was not retained');
+  }finally{fileData=originalFileData;}
   window.Capacitor.Plugins.Ocr={recognize:async()=>({text:raw})};
   let resolveSlow;
   window.Capacitor.Plugins.LocalLlm={analyzeRecipe:()=>new Promise(resolve=>{resolveSlow=resolve})};

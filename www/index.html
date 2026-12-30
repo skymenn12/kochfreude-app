@@ -99,15 +99,48 @@ const displayImage=x=>safeImage(x)?esc(x):'';
 function showView(id){$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===id));window.scrollTo({top:0,behavior:'smooth'})}
 function handleAndroidBack(){let openModal=[...$$('.overlay.open')].pop();if(openModal){openModal.classList.remove('open');return true}if($('#detail').classList.contains('active')){showView('recipes');return true}return true}
 let storageLocked=false, corruptRaw=null, loadedRecipesRaw=null;
-for(const type of ['click','input','change','keydown','submit'])document.addEventListener(type,e=>{if(storageLocked&&!e.target.closest?.('#storageError')){e.preventDefault();e.stopImmediatePropagation()}},true);
+// Web Locks coordinate only updated cooperative instances; older versions can still write.
+let writerLockHeld=false, storageStarting=true;
+const readOnlyActions='#newRecipeBtn,#manualRecipeBtn,#importLinkBtn,#importPhotoBtn,#importFileBtn,#editBtn,#saveEditor,#deleteFromEditor,#backupRestore,#backupExport,#timerSoundEnabled,#timerVibrationEnabled,#timerSoundPicker,[data-step],[data-ingredient],.ingredient-check';
+for(const type of ['click','input','change','keydown','submit'])document.addEventListener(type,e=>{if((storageLocked||storageStarting||(!writerLockHeld&&e.target.closest?.(readOnlyActions)))&&!e.target.closest?.('#storageError')){e.preventDefault();e.stopImmediatePropagation()}},true);
 function lockStorage(message,raw=null,working=null){
  storageLocked=true;corruptRaw=raw;
+ // Capture the live form before any asynchronous file reads. Never write recovery to storage.
+ let draft=null;
+ if($('#editorModal').classList.contains('open')){
+  photoImportRun++;
+  const fields={},files={};
+  for(const el of $('#editorModal').querySelectorAll('input,textarea,select')){
+   if(!el.id)continue;
+   if(el.type==='file')files[el.id]=[...el.files];
+   else if(el.type==='checkbox'||el.type==='radio')fields[el.id]=el.checked;
+   else fields[el.id]=el.value;
+  }
+  if(editorImportFile)files.importFile=[editorImportFile];
+  draft={format:'loeffelweisheit-editor-entwurf-rettung',version:1,fields,files,pendingTitleImage,pendingExtraImages:pendingExtraImages.slice(),editorOriginalSteps:editorOriginalSteps.slice(),selectedRecipeIndex,editorTitle:$('#editorTitle').textContent};
+ }
  let panel=$('#storageError');if(!panel){panel=document.createElement('div');panel.id='storageError';panel.setAttribute('role','alert');panel.style.cssText='position:fixed;inset:0;z-index:99999;background:#fff;padding:2rem;overflow:auto;color:#222';document.body.appendChild(panel)}
- panel.textContent=message+' Bearbeiten und Speichern sind gesperrt. Bitte Daten sichern und Unterstützung kontaktieren.';
- if(raw!==null){let button=document.createElement('button');button.id='corruptDownload';button.className='btn';button.textContent='Originaldaten herunterladen';button.onclick=()=>{try{let url=URL.createObjectURL(new Blob([corruptRaw],{type:'application/octet-stream'})),a=document.createElement('a');a.href=url;a.download='kochfreude-originaldaten.txt';panel.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){panel.append(' Download fehlgeschlagen; bitte Unterstützung kontaktieren.')}};panel.appendChild(button)}
- if(working!==null){let button=document.createElement('button');button.id='workingDownload';button.className='btn secondary';button.textContent='Ungesicherten Arbeitsstand herunterladen';button.onclick=()=>{try{let url=URL.createObjectURL(new Blob([working],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='kochfreude-arbeitsstand.json';panel.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){panel.append(' Download fehlgeschlagen; bitte Unterstützung kontaktieren.')}};panel.appendChild(button)}
+ panel.textContent=message+' Bearbeiten und Speichern sind gesperrt. Bitte Daten sichern und Unterstützung kontaktieren. Die folgenden Rohdaten-Rettungsdateien sind keine vollständigen Sicherungen und können nicht direkt über „Wiederherstellen“ importiert werden; bitte beide Dateien zur Unterstützung aufbewahren.';
+ let exportStatus=document.createElement('p');exportStatus.setAttribute('role','status');panel.appendChild(exportStatus);
+ if(raw!==null){let button=document.createElement('button');button.id='corruptDownload';button.className='btn';button.textContent='Originaldaten herunterladen';button.onclick=()=>exportFile(corruptRaw,'kochfreude-originaldaten.txt','text/plain',exportStatus);panel.appendChild(button)}
+ if(working!==null){let button=document.createElement('button');button.id='workingDownload';button.className='btn secondary';button.textContent='Ungesicherten Arbeitsstand herunterladen';button.onclick=()=>exportFile(working,'kochfreude-arbeitsstand.json','application/json',exportStatus);panel.appendChild(button)}
+ if(draft){
+  const note=document.createElement('p');note.textContent='Offener Editor: Der separate Entwurf ist eine Rettungsdatei, kein vollständiges Backup und nicht direkt wiederherstellbar. Originaldateien der ausgewählten Bilder zusätzlich aufbewahren. Text unten kann kopiert werden.';panel.appendChild(note);
+  const copy=document.createElement('textarea');copy.id='draftCopy';copy.readOnly=true;copy.rows=12;copy.style.width='100%';copy.setAttribute('aria-label','Kopierbarer Editorentwurf');
+  const result={...draft,files:{}};
+  for(const [id,files] of Object.entries(draft.files))result.files[id]=files.map(f=>({name:f.name,type:f.type,size:f.size,lastModified:f.lastModified,data:null,error:'Datei noch nicht gelesen'}));
+  const refresh=()=>{copy.value=JSON.stringify(result,null,2)};refresh();panel.appendChild(copy);
+  const status=document.createElement('p');status.setAttribute('role','status');status.textContent='Ausgewählte Dateien werden gelesen …';panel.appendChild(status);
+  const button=document.createElement('button');button.id='draftDownload';button.className='btn secondary';button.textContent='Editorentwurf separat herunterladen';button.disabled=true;panel.appendChild(button);
+  button.onclick=()=>exportFile(JSON.stringify(result,null,2),'kochfreude-editor-entwurf-rettung.json','application/json',status);
+  Promise.all(Object.entries(draft.files).flatMap(([id,files])=>files.map((file,i)=>new Promise(resolve=>{
+   const entry=result.files[id][i];
+   try{const reader=new FileReader();reader.onload=()=>{entry.data=reader.result;delete entry.error;resolve()};reader.onerror=reader.onabort=()=>{entry.error='Datei konnte nicht gelesen werden; Originaldatei separat sichern.';resolve()};reader.readAsDataURL(file)}catch(e){entry.error='Datei konnte nicht gelesen werden; Originaldatei separat sichern.';resolve()}
+  })))).then(()=>{refresh();button.disabled=false;const failed=Object.values(result.files).flat().some(f=>f.error);status.textContent=failed?'Mindestens eine ausgewählte Datei konnte nicht gelesen werden. Der Entwurf ist unvollständig; Originaldateien separat sichern. Der Text bleibt unten kopierbar.':'Editorentwurf bereit. Er ist keine vollständige Sicherung.'}).catch(()=>{button.disabled=false;refresh();status.textContent='Fehler beim Lesen der Dateien. Der Entwurf ist unvollständig; Text unten kopieren und Originaldateien separat sichern.'});
+ }
 }
 function ensureWritable(){
+ if(!writerLockHeld)throw Error('Schreibgeschützt: kein exklusiver Speicherzugriff.');
  if(storageLocked)throw Error('Speichern gesperrt: Rezeptdaten prüfen.');
  let raw;try{raw=localStorage.getItem('kochfreude-recipes')}catch(e){lockStorage('Der lokale Speicher ist nicht verfügbar.',null,JSON.stringify(recipes));throw e}
  if(raw!==null){try{validateStoredRecipes(raw)}catch(e){lockStorage('Die gespeicherten Rezeptdaten sind beschädigt.',raw,JSON.stringify(recipes));throw Error('Rezeptdaten beschädigt.')}}
@@ -164,8 +197,45 @@ function restoreBackup(data,mode){
   throw Error('Wiederherstellung fehlgeschlagen. '+e.message);
  }
 }
-$('#backupExport').onclick=()=>{try{let blob=new Blob([JSON.stringify(makeBackup(),null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='loeffelweisheit-sicherung-'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#backupStatus').textContent='Die Sicherungsdatei wird heruntergeladen. Bitte sicher aufbewahren.'}catch(e){$('#backupStatus').textContent='Die Sicherung konnte nicht erstellt werden.'}};
-$('#backupRestore').onclick=async()=>{let file=$('#backupFile').files[0],mode=document.querySelector('input[name="backupMode"]:checked')?.value,status=$('#backupStatus');if(!file||!mode){status.textContent='Bitte Sicherungsdatei und Ergänzen oder Ersetzen auswählen.';return}try{if(file.size>50*1024*1024)throw Error('Die Datei ist zu groß.');let data=validateBackup(JSON.parse(await file.text()));let warning=mode==='replace'?'Alle bisherigen Rezepte auf diesem Gerät werden ersetzt. Die bisherigen Einstellungen bleiben.':'Die Sicherung wird zu den bisherigen Rezepten ergänzt. Die bisherigen Einstellungen bleiben.';if(!confirm(warning+'\n\nErstellen Sie vorher eine Sicherung Ihrer aktuellen Daten. Fortfahren?')){status.textContent='Abgebrochen. Ihre Daten wurden nicht verändert.';return}restoreBackup(data,mode);status.textContent='Wiederherstellung abgeschlossen. '+recipes.length+' Rezepte sind vorhanden.';$('#timerSoundEnabled').checked=timerSettings.sound;$('#timerVibrationEnabled').checked=timerSettings.vibration;$('#timerSoundTitle').textContent=timerSettings.title||'System-Standardton';}catch(e){status.textContent=e instanceof SyntaxError?'Die Sicherungsdatei ist beschädigt. Ihre Daten wurden nicht verändert.':e.message;}};
+const MAX_BACKUP_BYTES=50*1024*1024;
+let androidExportBusy=false;
+const exportRestartHelp='Falls der Export dauerhaft hängen bleibt: Dateidialog schließen, in Android unter Einstellungen → Apps → Löffelweisheit „Beenden erzwingen“ wählen und die App erneut öffnen. Keine App-Daten löschen. Eine bereits angelegte Datei kann leer oder unvollständig sein; bitte prüfen.';
+async function exportFile(content,filename,mime,status,limit=false){
+ try{
+  let blob=new Blob([content],{type:mime});
+  if(limit&&blob.size>MAX_BACKUP_BYTES)throw Error('Die Sicherung ist größer als 50 MiB und kann nicht wiederhergestellt werden. Bitte Daten verkleinern.');
+  if(window.Capacitor?.getPlatform?.()==='android'){
+   let plugin=window.Capacitor.Plugins?.BackupExport;if(!plugin?.begin||!plugin?.append||!plugin?.save||!plugin?.abort)throw Error('Der Android-Dateiexport ist nicht verfügbar.');
+   if(androidExportBusy)throw Error('Ein Export läuft bereits. '+exportRestartHelp);
+   androidExportBusy=true;let token,result;
+   try{
+    status.textContent='Sicherung wird vorbereitet …';
+    if(plugin.recoveryInfo&&plugin.recover){let recovery=await plugin.recoveryInfo();if(recovery.available){if(!confirm('Ein früherer Export wurde möglicherweise unterbrochen. Nur fortfahren, wenn kein Dateidialog mehr geöffnet ist. Eine eventuell angelegte Datei kann unvollständig sein. Unterbrochenen Export verwerfen und neu beginnen?')){status.textContent='Export nicht gestartet; unterbrochener Export bleibt erhalten.';return}await plugin.recover({token:recovery.token})}}
+    token=(await plugin.begin()).token;if(!token)throw Error('Sicherung konnte nicht vorbereitet werden.');
+    // UTF-8 conversion precedes byte slicing, preserving surrogate pairs.
+    let index=0;for(let offset=0;offset<blob.size;offset+=65536){
+     let bytes=new Uint8Array(await blob.slice(offset,offset+65536).arrayBuffer()),binary='';
+     for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+     await plugin.append({token,index:index++,data:btoa(binary)});
+    }
+    status.textContent='Bitte Speicherort auswählen … '+exportRestartHelp;
+    let hash=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+    let sha256=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+    result=await plugin.save({token,filename,mime,length:blob.size,sha256});
+   }finally{if(token)try{await plugin.abort({token})}catch(_){}androidExportBusy=false}
+   // Process death can leave a partial target; only the callback confirms success.
+   if(result?.status==='cancelled'){status.textContent='Speichern abgebrochen.';return}
+   if(result?.status!=='saved')throw Error('Speichern wurde nicht bestätigt.');
+   if(result.verified!==true)throw Error('Die Datei konnte nicht vollständig durch Rücklesen geprüft werden. Eine unvollständige Datei kann vorhanden sein; bitte prüfen und erneut exportieren.');
+   status.textContent='Datei gespeichert und durch Rücklesen geprüft. Bitte sicher aufbewahren.';
+  }else{
+   let url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;(status.closest('#storageError')||document.body).appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+   status.textContent='Download angefordert. Bitte prüfen, ob die Datei gespeichert wurde.';
+  }
+ }catch(e){status.textContent='Export fehlgeschlagen: '+(e?.message||'Unbekannter Fehler.');}
+}
+$('#backupExport').onclick=()=>{try{exportFile(JSON.stringify(makeBackup(),null,2),'loeffelweisheit-sicherung-'+new Date().toISOString().slice(0,10)+'.json','application/json',$('#backupStatus'),true)}catch(e){$('#backupStatus').textContent='Die Sicherung konnte nicht erstellt werden.'}};
+$('#backupRestore').onclick=async()=>{let file=$('#backupFile').files[0],mode=document.querySelector('input[name="backupMode"]:checked')?.value,status=$('#backupStatus');if(!file||!mode){status.textContent='Bitte Sicherungsdatei und Ergänzen oder Ersetzen auswählen.';return}try{if(file.size>MAX_BACKUP_BYTES)throw Error('Die Datei ist größer als 50 MiB und kann nicht wiederhergestellt werden.');let data=validateBackup(JSON.parse(await file.text()));let warning=mode==='replace'?'Alle bisherigen Rezepte auf diesem Gerät werden ersetzt. Die bisherigen Einstellungen bleiben.':'Die Sicherung wird zu den bisherigen Rezepten ergänzt. Die bisherigen Einstellungen bleiben.';if(!confirm(warning+'\n\nErstellen Sie vorher eine Sicherung Ihrer aktuellen Daten. Fortfahren?')){status.textContent='Abgebrochen. Ihre Daten wurden nicht verändert.';return}restoreBackup(data,mode);status.textContent='Wiederherstellung abgeschlossen. '+recipes.length+' Rezepte sind vorhanden.';$('#timerSoundEnabled').checked=timerSettings.sound;$('#timerVibrationEnabled').checked=timerSettings.vibration;$('#timerSoundTitle').textContent=timerSettings.title||'System-Standardton';}catch(e){status.textContent=e instanceof SyntaxError?'Die Sicherungsdatei ist beschädigt. Ihre Daten wurden nicht verändert.':e.message;}};
 function matchesFilter(r){if(activeFilter==='all')return true;if(['5','30','60','120'].includes(activeFilter)){let m=Number(r.duration)||parseInt(r.meta)||0;return activeFilter==='5'?m<=10:activeFilter==='30'?m<=30:activeFilter==='60'?m<=60:m<=120;}return (r.tag||'').toLowerCase().includes(activeFilter.toLowerCase());}
 function renderRecipes(filter=''){let q=filter.trim().toLowerCase();let visible=recipes.filter(r=>matchesFilter(r)&&(r.name+' '+r.tag+' '+(r.description||'')).toLowerCase().includes(q));$('#recipeList').innerHTML=visible.length?visible.map((r,i)=>`<article class="recipe" tabindex="0" data-open="${i}"><div class="recipe-img">${safeImage(r.titleImage)?`<img src="${displayImage(r.titleImage)}" data-zoom-src="${displayImage(r.titleImage)}" alt="Titelbild von ${esc(r.name)}">`:r.titleImage?'<span>Bildformat wird nicht angezeigt</span>':esc(r.icon)}</div><div><h4>${esc(r.name)}</h4><p>${esc(r.description||r.meta)}</p><span class="tag">${esc(r.tag||'Ohne Tag')}</span></div></article>`).join(''):'<div class="empty">Kein Rezept gefunden.</div>';$('#recipeCount').textContent=visible.length;$$('#recipeList .recipe').forEach(card=>{card.onclick=e=>{if(e.target.closest('[data-zoom-src]'))return;selectedRecipeIndex=recipes.indexOf(visible[Number(card.dataset.open)]);loadSelectedRecipe();showView('detail')};card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectedRecipeIndex=recipes.indexOf(visible[Number(card.dataset.open)]);loadSelectedRecipe();showView('detail')}}});}
 function formatDate(v){return v?new Date(v).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'}):'–'}
@@ -194,7 +264,7 @@ function toast(t){$('#toast').textContent=t;$('#toast').classList.add('show');se
 function printRecipe(){let nativePrint=window.Capacitor?.Plugins?.Print?.print;if(nativePrint){nativePrint().catch(()=>toast('Druckdialog konnte nicht geöffnet werden.'));return}window.print();}
 let viewerScale=1,viewerX=0,viewerY=0,viewerDrag=null;function applyViewerTransform(){$('#viewerImage').style.transform=`translate(${viewerX}px,${viewerY}px) scale(${viewerScale})`;}function openImageViewer(src){if(!src)return;viewerScale=1;viewerX=0;viewerY=0;$('#viewerImage').src=src;applyViewerTransform();$('#imageViewerModal').classList.add('open');}function closeImageViewer(){$('#imageViewerModal').classList.remove('open');}function zoomViewer(delta){viewerScale=Math.min(5,Math.max(1,viewerScale+delta));if(viewerScale===1){viewerX=0;viewerY=0}applyViewerTransform();}document.addEventListener('click',e=>{let img=e.target.closest('[data-zoom-src]');if(img){e.stopPropagation();openImageViewer(img.dataset.zoomSrc)}});$('#closeImageViewer').onclick=closeImageViewer;$('#viewerZoomIn').onclick=()=>zoomViewer(.5);$('#viewerZoomOut').onclick=()=>zoomViewer(-.5);$('#viewerReset').onclick=()=>{viewerScale=1;viewerX=0;viewerY=0;applyViewerTransform()};$('#viewerStage').onwheel=e=>{e.preventDefault();zoomViewer(e.deltaY<0?.25:-.25)};$('#viewerImage').onpointerdown=e=>{viewerDrag={x:e.clientX,y:e.clientY,ox:viewerX,oy:viewerY};$('#viewerImage').classList.add('dragging');$('#viewerImage').setPointerCapture(e.pointerId)};$('#viewerImage').onpointermove=e=>{if(!viewerDrag)return;viewerX=viewerDrag.ox+e.clientX-viewerDrag.x;viewerY=viewerDrag.oy+e.clientY-viewerDrag.y;applyViewerTransform()};$('#viewerImage').onpointerup=()=>{viewerDrag=null;$('#viewerImage').classList.remove('dragging')};
 $$('[data-view]').forEach(b=>b.onclick=()=>showView(b.dataset.view));
-$('#timerSoundEnabled').onchange=e=>{timerSettings.sound=e.target.checked;saveTimerSettings()};$('#timerVibrationEnabled').onchange=e=>{timerSettings.vibration=e.target.checked;saveTimerSettings()};$('#timerSoundPicker').onclick=async()=>{let plugin=alarmPlugin();if(!plugin){alarmError('Die Systemton-Auswahl ist nur in der Android-App verfügbar.');return}try{let result=await plugin.pickSound({uri:timerSettings.uri||''});if(!result.cancelled&&result.uri){timerSettings.uri=result.uri;timerSettings.title=result.title||'Systemton';saveTimerSettings();$('#timerSoundTitle').textContent=timerSettings.title}$('#timerSoundError').textContent=''}catch(e){alarmError('Die Systemton-Auswahl konnte nicht geöffnet werden.')}};$('#settingsBtn').onclick=()=>{$('#timerSoundEnabled').checked=timerSettings.sound;$('#timerSoundTitle').textContent=timerSettings.title||'System-Standardton';$('#timerVibrationEnabled').checked=timerSettings.vibration;$('#settingsModal').classList.add('open')};
+$('#timerSoundEnabled').onchange=e=>{timerSettings.sound=e.target.checked;saveTimerSettings()};$('#timerVibrationEnabled').onchange=e=>{timerSettings.vibration=e.target.checked;saveTimerSettings()};$('#timerSoundPicker').onclick=async()=>{let plugin=alarmPlugin();if(!plugin){alarmError('Die Systemton-Auswahl ist nur in der Android-App verfügbar.');return}try{let result=await plugin.pickSound({uri:timerSettings.uri||''});if(!result.cancelled&&result.uri){ensureWritable();timerSettings.uri=result.uri;timerSettings.title=result.title||'Systemton';saveTimerSettings();$('#timerSoundTitle').textContent=timerSettings.title}$('#timerSoundError').textContent=''}catch(e){alarmError('Die Systemton-Auswahl konnte nicht geöffnet werden.')}};$('#settingsBtn').onclick=()=>{$('#timerSoundEnabled').checked=timerSettings.sound;$('#timerSoundTitle').textContent=timerSettings.title||'System-Standardton';$('#timerVibrationEnabled').checked=timerSettings.vibration;$('#settingsModal').classList.add('open')};
 $('#plus').onclick=()=>{$('#servings').value=Number($('#servings').value)+1;renderIngredients()};$('#minus').onclick=()=>{$('#servings').value=Math.max(1,Number($('#servings').value)-1);renderIngredients()};$('#servings').oninput=renderIngredients;
 $('#stopTimer').onclick=$('#globalAlarmStop').onclick=()=>{stopTimerAlarm();$('#stepTimer').hidden=true;};
 restoreAlarmStatus();document.addEventListener('visibilitychange',restoreAlarmStatus);window.addEventListener('pageshow',restoreAlarmStatus);
@@ -222,7 +292,7 @@ function setEditorSteps(values){
 $('#formSteps').oninput=()=>{editorStepRevision++;growTextArea($('#formSteps'));};
 function showImagePreviews(){renderEditImages();}
 function renderEditImages(){let files=[...$('#formExtraImages').files];let old=pendingExtraImages.map((src,i)=>`<div class="image-preview">${safeImage(src)?`<img src="${displayImage(src)}" alt="Vorschau">`:'<span>Bildformat wird nicht angezeigt</span>'}<button type="button" class="close" data-remove-image="${i}" aria-label="Bild löschen">×</button></div>`);let added=files.map(f=>`<div class="image-preview">${/^image\/(png|jpeg|gif|webp|avif)$/i.test(f.type)?`<img src="${esc(URL.createObjectURL(f))}" alt="Vorschau">`:'<span>Bildformat wird nicht angezeigt</span>'}</div>`);$('#imagePreviewRow').innerHTML=old.concat(added).join('');$$('[data-remove-image]').forEach(b=>b.onclick=()=>{pendingExtraImages.splice(Number(b.dataset.removeImage),1);renderEditImages();});}
-let pendingExtraImages=[];let pendingTitleImage='';
+let pendingExtraImages=[];let pendingTitleImage='';let editorImportFile=null;
 function openEditor(mode){photoImportRun++;$('#photoImportSkip').hidden=true;$('#saveEditor').disabled=false;$('#photoImportStatus').hidden=true;$('#photoImportRaw').value=mode==='edit'?(recipes[selectedRecipeIndex].importRaw||''):'';$('#photoImportRawField').hidden=!$('#photoImportRaw').value;$('#editorTitle').textContent=mode==='edit'?'Rezept bearbeiten':'Rezept hinzufügen';$('#formName').value=mode==='edit'?$('#detailName').textContent:'';$('#formServings').value=mode==='edit'?originalServings:4;$('#formDuration').value=mode==='edit'?(recipes[selectedRecipeIndex].duration||''):'';$('#formDescription').value=mode==='edit'?(recipes[selectedRecipeIndex].description||''):'';$('#formTag').value=mode==='edit'?(recipes[selectedRecipeIndex].tag||''):'';$('#formTitleEmoji').value=mode==='edit'?(recipes[selectedRecipeIndex].icon||'🍲'):'🍲';$('#formSource').value=mode==='edit'?(recipes[selectedRecipeIndex].source||''):'';$('#formIngredients').value=mode==='edit'?baseIngredients.map(x=>x[1]+' '+x[0]).join('\n'):'';setEditorSteps(mode==='edit'?recipeSteps:[]);$('#formTitleImage').value='';$('#formExtraImages').value='';pendingExtraImages=mode==='edit'?[...extraImages]:[];pendingTitleImage=mode==='edit'?(recipes[selectedRecipeIndex].titleImage||''):'';$('#deleteFromEditor').style.display=mode==='edit'?'inline-block':'none';$('#imagePreviewRow').innerHTML='';$('#editorModal').classList.add('open');prepareTextAreas();renderEditImages();$('#formName').focus();}
 function closeImportMenu(){$('#quickAddMenu').classList.remove('open')}
 let ocrState={image:'',raw:'',kind:'photo',sourceUrl:'',lines:[],roles:[],regions:{title:null,ingredient:null,step:null},stage:'title',selected:[]};
@@ -321,10 +391,12 @@ function classifyPdfRecipe(raw){
  return parsed;
 }
 // Photo imports stay in the editor even when OCR or the model fails.
+const openEditorWithoutImportReset=openEditor;
+openEditor=function(mode){editorImportFile=null;return openEditorWithoutImportReset(mode)};
 let photoImportRun=0;
 openOcrReview=async function(file,kind){
  if(!file)return;
- closeImportMenu(); openEditor('new');
+ closeImportMenu(); openEditor('new'); editorImportFile=file;
  const run=++photoImportRun, status=$('#photoImportStatus'), save=$('#saveEditor'), initialStepRevision=editorStepRevision, isPdf=kind==='pdf';
  const note=isPdf?' Das Original-PDF wird nicht gespeichert.':'';
  const active=()=>run===photoImportRun&&$('#editorModal').classList.contains('open');
@@ -337,17 +409,17 @@ openOcrReview=async function(file,kind){
  for(const id of ['formName','formIngredients','formSource'])document.getElementById(id).addEventListener('input',trackEdit);
  const removeListeners=()=>{for(const handle of [listener,pdfListener])if(handle?.remove)Promise.resolve(handle.remove()).catch(console.warn);listener=null;pdfListener=null;};
  const detachEdits=()=>{rawField.removeEventListener('input',onRawEdit);for(const id of ['formName','formIngredients','formSource'])document.getElementById(id).removeEventListener('input',trackEdit);};
- const skip=$('#photoImportSkip');let deadline=null;
- const finishEarly=timedOut=>{if(!active())return;photoImportRun++;clearTimeout(deadline);skip.hidden=true;save.disabled=false;removeListeners();detachEdits();status.hidden=false;status.textContent=(timedOut?'Zeitlimit von 30 Sekunden erreicht. Die automatische Auswertung wurde nicht abgewartet.':'Automatische Verarbeitung beendet.')+' Vorhandener Rohtext bleibt erhalten; bitte das Rezept manuell ergänzen.'+note;};
+ const skip=$('#photoImportSkip');let deadline=null,photoStaged=isPdf;
+ const finishEarly=timedOut=>{if(!active())return;if(!photoStaged){progress('Das Foto wird noch übernommen. Bitte kurz warten oder den Editor abbrechen.');return}photoImportRun++;clearTimeout(deadline);skip.hidden=true;save.disabled=false;removeListeners();detachEdits();status.hidden=false;status.textContent=(timedOut?'Zeitlimit von 30 Sekunden erreicht. Die automatische Auswertung wurde nicht abgewartet.':'Automatische Verarbeitung beendet.')+' Vorhandener Rohtext bleibt erhalten; bitte das Rezept manuell ergänzen.'+note;};
  save.disabled=true;
  try{
-  skip.hidden=false;skip.onclick=()=>finishEarly(false);
+  skip.hidden=!isPdf;skip.onclick=()=>finishEarly(false);
   if(isPdf)deadline=setTimeout(()=>finishEarly(true),30000);
   if(isPdf&&file.size>20*1024*1024)throw Error('PDF ist größer als 20 MB');
   progress(isPdf?'PDF wird vorbereitet …':'Foto wird vorbereitet …');
   const image=await fileData(file); if(!active())return;
   ocrState={image:isPdf?'':image,raw:'',kind,sourceUrl:'',lines:[],roles:[],regions:{title:null,ingredient:null,step:null},stage:'title',selected:[]};
-  if(!isPdf){pendingExtraImages=[image];renderEditImages();}
+  if(!isPdf){pendingExtraImages=[image];renderEditImages();photoStaged=true;skip.hidden=false;}
   let pdfPages=null;
   const retainPdfPages=pages=>{if(!active()||rawEdited)return;const text=pages.map(p=>p.text||'').join('\n');if(text.trim()){rawField.value=text;$('#photoImportRawField').hidden=false;}};
   if(isPdf){try{progress('PDF-Text wird gelesen …');pdfPages=await readPdfText(file,retainPdfPages);retainPdfPages(pdfPages)}catch(e){console.warn('PDF-Textleser, versuche OCR',e?.message||String(e))}if(!active())return;}
@@ -415,11 +487,19 @@ openOcrReview=async function(file,kind){
   const supported=x=>tokens(x).every(t=>sourceTokens.has(t));
   const unsupported=($('#formName').value===parsed.title&&!supported(data.title))||!supported(ingredientValue)||!supported(stepValues.join(' '));
   if(unsupported)throw Error('KI-Antwort enthält nicht im OCR-Text belegte Angaben');
-  const invalidSteps=!stepKeys.length||stepKeys.some(x=>ingredientKeys.has(x))||new Set(stepKeys).size!==stepKeys.length;
+  // A model can combine several ingredients into one pseudo-step. Reject the
+  // complete AI preparation and keep the original OCR suggestion when unsure.
+  const ingredientListStep=x=>{
+   if(/^zutaten\s*[:：]/iu.test(x))return true;
+   let rest=' '+key(x)+' ', matches=0;
+   for(const ingredient of ingredientKeys){const part=' '+ingredient+' ';if(ingredient.length>=3&&rest.includes(part)){matches++;rest=rest.replace(part,' ');}}
+   return matches>=2&&!rest.replace(/\b(?:und|oder|sowie)\b/g,'').trim();
+  };
+  const invalidSteps=!stepKeys.length||stepKeys.some(x=>ingredientKeys.has(x))||stepValues.some(ingredientListStep)||new Set(stepKeys).size!==stepKeys.length;
   for(const [selector,oldValue,newValue] of [['#formName',parsed.title,data.title],['#formIngredients',parsed.ingredients,ingredientValue]])if(!edited.has(selector.slice(1))&&$(selector).value===oldValue)$(selector).value=newValue;
   if(mayApplySteps && !hasNumberedSource && editorStepRevision===suggestedStepRevision && !invalidSteps && $('#formSteps').value===formatEditorSteps(parsed.steps?parsed.steps.split('\n'):[]))setEditorSteps(stepValues);
   prepareTextAreas();progress((invalidSteps?'KI-Zubereitung enthält Zutaten oder doppelte Schritte und wurde nicht übernommen. ':'KI-Vorschlag erstellt. ')+'Warnung: Die Zuordnung von Mengen zu Zutaten ist nicht sicher geprüft und kann falsch sein. Bitte jede Menge und alle Angaben anhand der Vorlage und des Rohtexts prüfen und ergänzen.');
- }catch(e){progress('Import nicht vollständig: '+(e?.message||String(e))+'. Bitte Vorlage und vorhandenen Rohtext prüfen und die fehlenden Angaben manuell ergänzen.');}
+ }catch(e){progress('Import nicht vollständig: '+(e?.message||String(e))+'. '+(!isPdf&&!photoStaged?'Das Foto wurde nicht übernommen. Bitte die Originaldatei aufbewahren und erneut auswählen oder im Editor hinzufügen. ':'')+'Bitte Vorlage und vorhandenen Rohtext prüfen und die fehlenden Angaben manuell ergänzen.');}
  finally{clearTimeout(deadline);detachEdits();removeListeners();if(run===photoImportRun){save.disabled=false;$('#photoImportSkip').hidden=true;}}
 };
 async function handleImportFile(file,kind){if(!file)return;const pdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name);if(pdf){await openOcrReview(file,'pdf');return}if(file.type==='text/plain'||/\.txt$/i.test(file.name)){closeImportMenu();openEditor('new');toast('Diese Datei kann noch nicht automatisch gelesen werden. Bitte anhand der Datei manuell übertragen.');return}if(!file.type.startsWith('image/')){closeImportMenu();openEditor('new');toast('Dateityp wird nicht unterstützt.');return}await openOcrReview(file,kind);}
@@ -428,7 +508,7 @@ $('#newRecipeBtn').onclick=()=>$('#quickAddMenu').classList.toggle('open');$('#m
 for(const [selector,kind] of [['#importPhotoInput','photo'],['#importFileInput','file']])$(selector).onchange=e=>{const file=e.target.files[0];e.target.value='';handleImportFile(file,kind);};
 $('#closeOcrReview').onclick=()=>$('#ocrReviewModal').classList.remove('open');$('#cancelOcrReview').onclick=()=>$('#ocrReviewModal').classList.remove('open');$('#acceptOcrReview').onclick=acceptOcrReview;$('#ocrYes').onclick=()=>answerOcr(true);$('#ocrNo').onclick=()=>answerOcr(false);$('#ocrManualSelect').onclick=startManualOcrSelection;$('#ocrAi').onclick=runLocalRecipeModel;
 async function fileData(file){return new Promise((resolve,reject)=>{if(!file)return resolve('');let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});}
-$('#saveEditor').onclick=async()=>{let name=$('#formName').value.trim();let description=$('#formDescription').value.trim();let importRaw=$('#photoImportRaw').value;let tag=$('#formTag').value.trim()||'Ohne Tag';let source=$('#formSource').value.trim();let duration=Math.max(1,Number($('#formDuration').value)||0);let servings=Math.max(1,Number($('#formServings').value)||4);let icon=$('#formTitleEmoji').value.trim()||'🍲';let ingredients=$('#formIngredients').value.split('\n').map(x=>x.trim()).filter(Boolean).map(parseIngredient);let steps=getEditorSteps().filter(x=>x.trim());if(!name||!ingredients.length||!steps.length){toast('Bitte Name, Zutaten und Zubereitung ausfüllen.');return}let titleFile=$('#formTitleImage').files[0];let newTitle=titleFile?await fileData(titleFile):pendingTitleImage;let added=[];for(let f of [...$('#formExtraImages').files])added.push(await fileData(f));let newExtras=[...pendingExtraImages,...added];let now=new Date().toISOString();if($('#editorTitle').textContent==='Rezept hinzufügen'){recipes.unshift({name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,checkedIngredients:[],activeStep:0,createdAt:now,updatedAt:now});selectedRecipeIndex=0;extraImages=newExtras;renderRecipes($('#search').value)}else{let r=recipes[selectedRecipeIndex];Object.assign(r,{name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,updatedAt:now});$('#detailName').textContent=name;$('#detailDescription').textContent=description;$('#detailMeta').textContent='Erstellt: '+formatDate(r.createdAt)+' · Zuletzt bearbeitet: '+formatDate(r.updatedAt);originalServings=servings;baseIngredients=ingredients;recipeSteps=steps;extraImages=newExtras;$('#servings').value=servings;renderIngredients();renderSteps();renderRecipes($('#search').value)}saveLocal();$('#editorModal').classList.remove('open');toast('Rezept gespeichert.');};
+$('#saveEditor').onclick=async()=>{let name=$('#formName').value.trim();let description=$('#formDescription').value.trim();let importRaw=$('#photoImportRaw').value;let tag=$('#formTag').value.trim()||'Ohne Tag';let source=$('#formSource').value.trim();let duration=Math.max(1,Number($('#formDuration').value)||0);let servings=Math.max(1,Number($('#formServings').value)||4);let icon=$('#formTitleEmoji').value.trim()||'🍲';let ingredients=$('#formIngredients').value.split('\n').map(x=>x.trim()).filter(Boolean).map(parseIngredient);let steps=getEditorSteps().filter(x=>x.trim());if(!name||!ingredients.length||!steps.length){toast('Bitte Name, Zutaten und Zubereitung ausfüllen.');return}let titleFile=$('#formTitleImage').files[0];let newTitle=titleFile?await fileData(titleFile):pendingTitleImage;let added=[];for(let f of [...$('#formExtraImages').files])added.push(await fileData(f));let newExtras=[...pendingExtraImages,...added];ensureWritable();let now=new Date().toISOString();if($('#editorTitle').textContent==='Rezept hinzufügen'){recipes.unshift({name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,checkedIngredients:[],activeStep:0,createdAt:now,updatedAt:now});selectedRecipeIndex=0;extraImages=newExtras;renderRecipes($('#search').value)}else{let r=recipes[selectedRecipeIndex];Object.assign(r,{name,description,importRaw,source,meta:duration+' Min. · '+servings+' Portionen',duration,servings,ingredients,steps,tag,icon,titleImage:newTitle,extraImages:newExtras,updatedAt:now});$('#detailName').textContent=name;$('#detailDescription').textContent=description;$('#detailMeta').textContent='Erstellt: '+formatDate(r.createdAt)+' · Zuletzt bearbeitet: '+formatDate(r.updatedAt);originalServings=servings;baseIngredients=ingredients;recipeSteps=steps;extraImages=newExtras;$('#servings').value=servings;renderIngredients();renderSteps();renderRecipes($('#search').value)}saveLocal();$('#editorModal').classList.remove('open');toast('Rezept gespeichert.');};
 $('#deleteFromEditor').onclick=()=>{if(!confirm('Rezept wirklich löschen?'))return;if(!confirm('Wirklich endgültig löschen? Dieser Schritt kann nicht rückgängig gemacht werden.'))return;recipes.splice(selectedRecipeIndex,1);saveLocal();$('#editorModal').classList.remove('open');showView('recipes');renderRecipes($('#search').value);toast('Rezept gelöscht.');};
 const APP_VERSION='0.31.0'; const UPDATE_REPO='skymenn12/kochfreude-app';
 async function checkGitHubUpdate(){let status=$('#updateStatus');status.textContent='Suche nach einer neuen Version …';try{let r=await fetch('https://api.github.com/repos/'+UPDATE_REPO+'/releases/latest',{headers:{Accept:'application/vnd.github+json'}});if(!r.ok)throw new Error('GitHub '+r.status);let release=await r.json();let apk=(release.assets||[]).find(a=>a.name.toLowerCase().endsWith('.apk'));if(!apk){status.textContent='Keine APK im neuesten Release gefunden.';return}if(release.tag_name.replace(/^v/,'')===APP_VERSION){status.textContent='Die App ist aktuell ('+APP_VERSION+').';return}status.innerHTML='Neue Version verfügbar: <b>'+release.tag_name+'</b> <a class="btn secondary" target="_blank" rel="noopener" href="'+apk.browser_download_url+'">APK herunterladen</a>';toast('Neue Löffelweisheit-Version gefunden.');}catch(e){status.textContent='Updateprüfung nicht möglich. Bitte Internetverbindung prüfen.';}}
@@ -447,5 +527,40 @@ function addRequestedRecipeOnce(){
   localStorage.setItem(marker,'1');
  }catch(e){if(!storageLocked)lockStorage('Der lokale Speicher ist nicht verfügbar oder voll.');console.warn('Famichiki konnte nicht automatisch hinzugefügt werden.',e);}
 }
-loadLocal();addRequestedRecipeOnce();renderRecipes();if(recipes.length)loadSelectedRecipe();
+function showReadOnly(reason){
+ let panel=document.createElement('div');panel.id='storageError';panel.setAttribute('role','alert');
+ panel.style.cssText='position:sticky;top:0;z-index:99999;background:#fff3cd;color:#222;padding:1rem;border:2px solid #876';
+ panel.append(document.createTextNode(reason+' Schreibgeschützt: Änderungen und automatisches Hinzufügen sind gesperrt. Die angezeigten Rezepte können veraltet sein. Die Rohdaten-Rettungsdatei enthält nur den aktuellen gespeicherten Rezeptstand, keine Einstellungen. Sie ist kein vollständiges Backup und kann nicht direkt über „Wiederherstellen“ importiert werden; bitte zur Unterstützung aufbewahren. Zum Bearbeiten andere Instanzen schließen und diese Seite neu laden. Ältere App-Versionen beachten diese Sperre nicht. '));
+ let status=document.createElement('span'),button=document.createElement('button');button.textContent='Rezept-Rohdaten zur Rettung herunterladen';button.id='corruptDownload';button.className='btn';
+ button.onclick=()=>{try{let raw=localStorage.getItem('kochfreude-recipes');if(raw===null){status.textContent=' Keine gespeicherten Rezeptdaten vorhanden.';return}exportFile(raw,'kochfreude-rezept-rohdaten-rettung.json','application/json',status)}catch(e){status.textContent=' Daten konnten nicht gelesen werden: '+e.message}};
+ panel.append(button,status);document.body.prepend(panel);
+}
+function initializeStorage(writable,reason){
+ writerLockHeld=writable;loadLocal();
+ if(writable)addRequestedRecipeOnce();
+ renderRecipes();if(recipes.length)loadSelectedRecipe();
+ if(!writable&&!storageLocked)showReadOnly(reason);
+ storageStarting=false;
+}
+// Resolve when the initial snapshot and UI are ready; keep the lock callback pending
+// for the entire document lifetime. The browser releases it on unload or crash.
+window.storageInitialization=new Promise(resolve=>{
+ let initialized=false;
+ function start(writable,reason){if(initialized)return false;initialized=true;let success=false;try{initializeStorage(writable,reason);success=true}catch(e){writerLockHeld=false;storageStarting=false;let raw=null;try{raw=localStorage.getItem('kochfreude-recipes')}catch(_){}lockStorage('Der Start ist fehlgeschlagen.',raw);console.error(e)}finally{resolve()}return success}
+ if(!navigator.locks?.request){start(false,'Exklusive Speicher-Sperre ist nicht verfügbar.');return}
+ function failed(e){
+  console.error('Speichersperre fehlgeschlagen',e);
+  if(!initialized){start(false,'Die Speicher-Sperre konnte nicht angefordert werden.');return}
+  if(!writerLockHeld)return;
+  // Revocation is reported asynchronously. Revoke our authority before any recovery work.
+  writerLockHeld=false;storageStarting=false;
+  let raw=null,working=null;try{raw=localStorage.getItem('kochfreude-recipes')}catch(_){}try{working=JSON.stringify(recipes)}catch(_){}
+  lockStorage('Der exklusive Speicherzugriff ist verloren gegangen. Bitte gespeicherten Stand und ungesicherten Arbeitsstand getrennt sichern. Andere Instanzen schließen und erst danach neu laden. Ältere App-Versionen und nicht kooperierende Programme beachten diese Sperre nicht.',raw,working);
+ }
+ try{navigator.locks.request('kochfreude-single-writer',{mode:'exclusive',ifAvailable:true},lock=>{
+  if(!lock){start(false,'Eine andere Instanz verwendet den Speicher.');return}
+  if(start(true,''))return new Promise(()=>{});
+ }).catch(failed)}
+ catch(e){failed(e)}
+});
 </script></body></html>
